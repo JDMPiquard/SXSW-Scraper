@@ -1389,10 +1389,21 @@ export default function Dashboard() {
   });
 
   const uploadMutation = useMutation({
-    mutationFn: () => apiRequest("POST", "/api/r2/upload-all"),
-    onSuccess: () => {
-      toast({ title: "Upload started", description: "Syncing events, people, and companies to R2..." });
-      queryClient.invalidateQueries({ queryKey: ["/api/scrape/status"] });
+    mutationFn: async () => {
+      const res = await apiRequest("POST", "/api/r2/upload-all");
+      return res as {
+        events: { uploaded: number; errors: number };
+        people: { uploaded: number; errors: number };
+        companies: { uploaded: number; errors: number };
+      };
+    },
+    onSuccess: (data) => {
+      toast({
+        title: "R2 Sync Complete",
+        description: `Events: ${data.events.uploaded}, People: ${data.people.uploaded}, Companies: ${data.companies.uploaded} uploaded`,
+      });
+      queryClient.invalidateQueries({ queryKey: ["/api/events"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/stats"] });
     },
     onError: (err: Error) => {
       toast({ title: "Error", description: err.message, variant: "destructive" });
@@ -1533,8 +1544,12 @@ export default function Dashboard() {
                 }
                 data-testid="button-upload-r2"
               >
-                <Upload className="w-4 h-4 mr-2" />
-                Upload to R2
+                {uploadMutation.isPending ? (
+                  <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                ) : (
+                  <Upload className="w-4 h-4 mr-2" />
+                )}
+                Sync to R2
               </Button>
             </div>
           </div>
@@ -1589,7 +1604,7 @@ export default function Dashboard() {
             accent="bg-primary"
           />
           <StatCard
-            label="Uploaded to R2"
+            label="Events Synced to R2"
             value={stats?.uploadedEvents || 0}
             icon={Cloud}
             accent="bg-chart-2"
