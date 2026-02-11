@@ -215,6 +215,9 @@ function apiResponseToEvent(
     profileUrl: c.entity_id
       ? `${BASE_URL}/${YEAR}/contributors/${c.entity_id}`
       : undefined,
+    entityId: c.entity_id || undefined,
+    bio: c.details || undefined,
+    speakerType: c.speaker_type || undefined,
   }));
 
   const tags: string[] = [];

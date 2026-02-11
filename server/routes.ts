@@ -3,6 +3,7 @@ import { createServer, type Server } from "http";
 import { storage } from "./storage";
 import { startScraping, isScrapingActive } from "./scraper";
 import { uploadAllEventsToR2, isR2Configured } from "./r2";
+import { enrichSpeaker, isPerplexityConfigured } from "./perplexity";
 
 export async function registerRoutes(
   httpServer: Server,
@@ -69,6 +70,48 @@ export async function registerRoutes(
       }
       const events = await storage.getEventsByVenue(building);
       res.json(events);
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  app.get("/api/speakers/search", async (req, res) => {
+    try {
+      const name = req.query.name as string;
+      if (!name) {
+        return res.status(400).json({ message: "name query parameter required" });
+      }
+      const events = await storage.getEventsBySpeakerName(name);
+      let speakerInfo = null;
+      for (const event of events) {
+        const match = event.speakers?.find((s) => s.name === name);
+        if (match) {
+          speakerInfo = match;
+          break;
+        }
+      }
+      const enrichment = await storage.getSpeakerEnrichment(name, speakerInfo?.company || undefined);
+      res.json({
+        speaker: speakerInfo,
+        events,
+        enrichment,
+      });
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  app.post("/api/speakers/enrich", async (req, res) => {
+    try {
+      const { name, company, entityId } = req.body;
+      if (!name) {
+        return res.status(400).json({ message: "name is required" });
+      }
+      if (!isPerplexityConfigured()) {
+        return res.status(400).json({ message: "Perplexity API key is not configured" });
+      }
+      const enrichment = await enrichSpeaker(name, company, entityId);
+      res.json(enrichment);
     } catch (err: any) {
       res.status(500).json({ message: err.message });
     }

@@ -5,11 +5,14 @@ import {
   type InsertSxswEvent,
   type ScrapeJob,
   type InsertScrapeJob,
+  type SpeakerEnrichment,
+  type InsertSpeakerEnrichment,
   users,
   sxswEvents,
   scrapeJobs,
+  speakerEnrichments,
 } from "@shared/schema";
-import { eq, desc, and, sql } from "drizzle-orm";
+import { eq, desc, and, sql, or } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
 import pg from "pg";
 
@@ -37,6 +40,10 @@ export interface IStorage {
   markEventUploaded(id: string, r2Key: string): Promise<void>;
   getUnuploadedEvents(): Promise<SxswEvent[]>;
   getEventsByVenue(venueBuilding: string): Promise<SxswEvent[]>;
+
+  getEventsBySpeakerName(speakerName: string): Promise<SxswEvent[]>;
+  getSpeakerEnrichment(speakerName: string, speakerCompany?: string): Promise<SpeakerEnrichment | null>;
+  saveSpeakerEnrichment(enrichment: InsertSpeakerEnrichment): Promise<SpeakerEnrichment>;
 
   createScrapeJob(job: InsertScrapeJob): Promise<ScrapeJob>;
   updateScrapeJob(
@@ -160,6 +167,41 @@ export class DatabaseStorage implements IStorage {
       .from(sxswEvents)
       .where(eq(sxswEvents.venueBuilding, venueBuilding))
       .orderBy(sxswEvents.date, sxswEvents.startTime);
+  }
+
+  async getEventsBySpeakerName(speakerName: string): Promise<SxswEvent[]> {
+    const results = await db
+      .select()
+      .from(sxswEvents)
+      .where(
+        sql`EXISTS (
+          SELECT 1 FROM jsonb_array_elements(${sxswEvents.speakers}) AS s
+          WHERE s->>'name' = ${speakerName}
+        )`
+      )
+      .orderBy(sxswEvents.date, sxswEvents.startTime);
+    return results;
+  }
+
+  async getSpeakerEnrichment(speakerName: string, speakerCompany?: string): Promise<SpeakerEnrichment | null> {
+    const conditions = [eq(speakerEnrichments.speakerName, speakerName)];
+    if (speakerCompany) {
+      conditions.push(eq(speakerEnrichments.speakerCompany, speakerCompany));
+    }
+    const [result] = await db
+      .select()
+      .from(speakerEnrichments)
+      .where(and(...conditions))
+      .limit(1);
+    return result || null;
+  }
+
+  async saveSpeakerEnrichment(enrichment: InsertSpeakerEnrichment): Promise<SpeakerEnrichment> {
+    const [result] = await db
+      .insert(speakerEnrichments)
+      .values(enrichment)
+      .returning();
+    return result;
   }
 
   async createScrapeJob(job: InsertScrapeJob): Promise<ScrapeJob> {

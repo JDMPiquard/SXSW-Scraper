@@ -56,7 +56,29 @@ export interface SpeakerInfo {
   company?: string;
   imageUrl?: string;
   profileUrl?: string;
+  entityId?: number;
+  bio?: string;
+  speakerType?: string;
 }
+
+export const speakerEnrichments = pgTable("speaker_enrichments", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  speakerName: text("speaker_name").notNull(),
+  speakerCompany: text("speaker_company"),
+  entityId: integer("entity_id"),
+  summary: text("summary"),
+  companySummary: text("company_summary"),
+  citations: text("citations").array(),
+  enrichedAt: timestamp("enriched_at").defaultNow(),
+});
+
+export const insertSpeakerEnrichmentSchema = createInsertSchema(speakerEnrichments).omit({
+  id: true,
+  enrichedAt: true,
+});
+
+export type InsertSpeakerEnrichment = z.infer<typeof insertSpeakerEnrichmentSchema>;
+export type SpeakerEnrichment = typeof speakerEnrichments.$inferSelect;
 
 export const scrapeJobs = pgTable("scrape_jobs", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),

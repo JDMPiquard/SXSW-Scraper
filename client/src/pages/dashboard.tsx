@@ -26,8 +26,12 @@ import {
   ChevronLeft,
   X,
   Navigation,
+  Briefcase,
+  ExternalLink,
+  Sparkles,
+  Building2,
 } from "lucide-react";
-import type { SxswEvent, ScrapeJob } from "@shared/schema";
+import type { SxswEvent, ScrapeJob, SpeakerInfo, SpeakerEnrichment } from "@shared/schema";
 import { useState, useEffect, useRef, useCallback } from "react";
 import {
   Dialog,
@@ -228,6 +232,260 @@ function VenueDialog({
   );
 }
 
+function SpeakerDialog({
+  speakerName,
+  open,
+  onOpenChange,
+  onEventClick,
+}: {
+  speakerName: string;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onEventClick: (event: SxswEvent) => void;
+}) {
+  const speakerQuery = useQuery<{
+    speaker: SpeakerInfo | null;
+    events: SxswEvent[];
+    enrichment: SpeakerEnrichment | null;
+  }>({
+    queryKey: ["/api/speakers/search", speakerName],
+    queryFn: async () => {
+      const res = await fetch(`/api/speakers/search?name=${encodeURIComponent(speakerName)}`);
+      if (!res.ok) throw new Error("Failed to fetch speaker details");
+      return res.json();
+    },
+    enabled: open && !!speakerName,
+  });
+
+  const enrichMutation = useMutation({
+    mutationFn: async () => {
+      const speaker = speakerQuery.data?.speaker;
+      const res = await apiRequest("POST", "/api/speakers/enrich", {
+        name: speakerName,
+        company: speaker?.company || undefined,
+        entityId: speaker?.entityId || undefined,
+      });
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/speakers/search", speakerName] });
+    },
+  });
+
+  const speaker = speakerQuery.data?.speaker;
+  const events = speakerQuery.data?.events || [];
+  const enrichment = speakerQuery.data?.enrichment;
+
+  const eventsByDate: Record<string, SxswEvent[]> = {};
+  events.forEach((e) => {
+    const day = e.date || "TBD";
+    if (!eventsByDate[day]) eventsByDate[day] = [];
+    eventsByDate[day].push(e);
+  });
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle className="text-xl leading-tight pr-6 flex items-center gap-2">
+            <Users className="w-5 h-5 shrink-0" />
+            {speakerName}
+          </DialogTitle>
+        </DialogHeader>
+
+        {speakerQuery.isLoading ? (
+          <div className="flex items-center justify-center py-8">
+            <Loader2 className="w-5 h-5 animate-spin text-muted-foreground" />
+          </div>
+        ) : (
+          <div className="space-y-4 mt-2">
+            <div className="flex items-start gap-4">
+              {speaker?.imageUrl ? (
+                <img
+                  src={speaker.imageUrl}
+                  alt={speaker.name}
+                  className="w-20 h-20 rounded-full object-cover shrink-0"
+                  data-testid="img-speaker-avatar"
+                />
+              ) : (
+                <div className="w-20 h-20 rounded-full bg-muted flex items-center justify-center shrink-0">
+                  <Users className="w-8 h-8 text-muted-foreground" />
+                </div>
+              )}
+              <div className="min-w-0 space-y-1.5">
+                {speaker?.title && (
+                  <div className="flex items-center gap-2 text-sm">
+                    <Briefcase className="w-4 h-4 text-muted-foreground shrink-0" />
+                    <span>{speaker.title}</span>
+                  </div>
+                )}
+                {speaker?.company && (
+                  <div className="flex items-center gap-2 text-sm">
+                    <Building2 className="w-4 h-4 text-muted-foreground shrink-0" />
+                    <span className="font-medium">{speaker.company}</span>
+                  </div>
+                )}
+                {speaker?.speakerType && (
+                  <Badge variant="secondary" className="text-xs">{speaker.speakerType}</Badge>
+                )}
+                {speaker?.profileUrl && (
+                  <a
+                    href={speaker.profileUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-sm text-primary hover:underline underline-offset-2 inline-flex items-center gap-1"
+                    data-testid="link-speaker-sxsw"
+                  >
+                    View on SXSW
+                    <ExternalLink className="w-3 h-3" />
+                  </a>
+                )}
+              </div>
+            </div>
+
+            {speaker?.bio && (
+              <>
+                <Separator />
+                <div>
+                  <h4 className="text-sm font-medium mb-2">Bio</h4>
+                  <p className="text-sm text-muted-foreground leading-relaxed whitespace-pre-wrap">
+                    {speaker.bio}
+                  </p>
+                </div>
+              </>
+            )}
+
+            <Separator />
+            <div>
+              <div className="flex items-center justify-between gap-2 mb-3 flex-wrap">
+                <h4 className="text-sm font-medium flex items-center gap-1.5">
+                  <Sparkles className="w-4 h-4" />
+                  AI-Enriched Info
+                </h4>
+                {!enrichment && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => enrichMutation.mutate()}
+                    disabled={enrichMutation.isPending}
+                    data-testid="button-enrich-speaker"
+                  >
+                    {enrichMutation.isPending ? (
+                      <Loader2 className="w-3 h-3 mr-1.5 animate-spin" />
+                    ) : (
+                      <Sparkles className="w-3 h-3 mr-1.5" />
+                    )}
+                    {enrichMutation.isPending ? "Searching..." : "Search with AI"}
+                  </Button>
+                )}
+              </div>
+
+              {enrichMutation.isError && (
+                <p className="text-sm text-destructive mb-2">
+                  {(enrichMutation.error as Error)?.message || "Failed to enrich speaker info. Make sure the Perplexity API key is configured."}
+                </p>
+              )}
+
+              {enrichment ? (
+                <div className="space-y-3">
+                  {enrichment.summary && (
+                    <div>
+                      <h5 className="text-xs font-medium text-muted-foreground uppercase tracking-wide mb-1">About</h5>
+                      <p className="text-sm leading-relaxed">{enrichment.summary}</p>
+                    </div>
+                  )}
+                  {enrichment.companySummary && (
+                    <div>
+                      <h5 className="text-xs font-medium text-muted-foreground uppercase tracking-wide mb-1">Company</h5>
+                      <p className="text-sm leading-relaxed">{enrichment.companySummary}</p>
+                    </div>
+                  )}
+                  {enrichment.citations && enrichment.citations.length > 0 && (
+                    <div>
+                      <h5 className="text-xs font-medium text-muted-foreground uppercase tracking-wide mb-1">Sources</h5>
+                      <div className="space-y-0.5">
+                        {enrichment.citations.map((url, i) => (
+                          <a
+                            key={i}
+                            href={url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-xs text-primary hover:underline underline-offset-2 block truncate"
+                            data-testid={`link-citation-${i}`}
+                          >
+                            {url}
+                          </a>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              ) : !enrichMutation.isPending ? (
+                <p className="text-sm text-muted-foreground">
+                  Click "Search with AI" to get additional information about this speaker and their company.
+                </p>
+              ) : null}
+            </div>
+
+            <Separator />
+            <div>
+              <h4 className="text-sm font-medium mb-3">
+                Events
+                <span className="text-muted-foreground font-normal ml-1">({events.length})</span>
+              </h4>
+
+              {events.length === 0 ? (
+                <p className="text-sm text-muted-foreground py-4">No events found for this speaker.</p>
+              ) : (
+                <ScrollArea className="max-h-[40vh]">
+                  <div className="space-y-4">
+                    {Object.entries(eventsByDate).map(([date, dayEvents]) => (
+                      <div key={date}>
+                        <div className="flex items-center gap-2 mb-2">
+                          <Calendar className="w-3.5 h-3.5 text-muted-foreground" />
+                          <h5 className="text-xs font-medium text-muted-foreground uppercase tracking-wide">
+                            {date}
+                          </h5>
+                        </div>
+                        <div className="space-y-1">
+                          {dayEvents.map((event) => (
+                            <div
+                              key={event.id}
+                              className="flex items-center gap-3 p-2 rounded-md hover-elevate cursor-pointer"
+                              onClick={() => onEventClick(event)}
+                              data-testid={`speaker-event-${event.eventId}`}
+                            >
+                              <div className="text-xs text-muted-foreground w-24 shrink-0 tabular-nums">
+                                {event.startTime || "TBD"}
+                                {event.endTime && ` - ${event.endTime}`}
+                              </div>
+                              <div className="flex-1 min-w-0">
+                                <p className="text-sm font-medium truncate">{event.title}</p>
+                                {event.venue && (
+                                  <p className="text-xs text-muted-foreground">{formatVenueDisplay(event)}</p>
+                                )}
+                              </div>
+                              {event.eventType && (
+                                <Badge variant="secondary" className="text-xs shrink-0">
+                                  {event.eventType}
+                                </Badge>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </ScrollArea>
+              )}
+            </div>
+          </div>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 function StatCard({
   label,
   value,
@@ -261,11 +519,13 @@ function EventDetailDialog({
   open,
   onOpenChange,
   onVenueClick,
+  onSpeakerClick,
 }: {
   event: SxswEvent | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onVenueClick: (event: SxswEvent) => void;
+  onSpeakerClick: (speakerName: string) => void;
 }) {
   if (!event) return null;
 
@@ -345,7 +605,12 @@ function EventDetailDialog({
                 <h4 className="text-sm font-medium mb-3">Speakers</h4>
                 <div className="space-y-3">
                   {event.speakers.map((speaker, i) => (
-                    <div key={i} className="flex items-center gap-3">
+                    <div
+                      key={i}
+                      className="flex items-center gap-3 p-2 rounded-md hover-elevate cursor-pointer"
+                      onClick={() => onSpeakerClick(speaker.name)}
+                      data-testid={`button-speaker-${i}`}
+                    >
                       {speaker.imageUrl ? (
                         <img
                           src={speaker.imageUrl}
@@ -357,8 +622,8 @@ function EventDetailDialog({
                           <Users className="w-4 h-4 text-muted-foreground" />
                         </div>
                       )}
-                      <div>
-                        <p className="text-sm font-medium">{speaker.name}</p>
+                      <div className="flex-1 min-w-0">
+                        <p className="text-sm font-medium text-primary">{speaker.name}</p>
                         {(speaker.title || speaker.company) && (
                           <p className="text-xs text-muted-foreground">
                             {[speaker.title, speaker.company]
@@ -367,6 +632,7 @@ function EventDetailDialog({
                           </p>
                         )}
                       </div>
+                      <ChevronRight className="w-4 h-4 text-muted-foreground shrink-0" />
                     </div>
                   ))}
                 </div>
@@ -433,6 +699,8 @@ export default function Dashboard() {
   const [selectedEvent, setSelectedEvent] = useState<SxswEvent | null>(null);
   const [detailOpen, setDetailOpen] = useState(false);
   const [venueOpen, setVenueOpen] = useState(false);
+  const [speakerOpen, setSpeakerOpen] = useState(false);
+  const [selectedSpeaker, setSelectedSpeaker] = useState<string>("");
   const [selectedVenue, setSelectedVenue] = useState<{
     building: string;
     address?: string | null;
@@ -529,6 +797,18 @@ export default function Dashboard() {
   const handleVenueEventClick = useCallback((event: SxswEvent) => {
     setSelectedEvent(event);
     setVenueOpen(false);
+    setDetailOpen(true);
+  }, []);
+
+  const handleSpeakerClick = useCallback((speakerName: string) => {
+    setSelectedSpeaker(speakerName);
+    setDetailOpen(false);
+    setSpeakerOpen(true);
+  }, []);
+
+  const handleSpeakerEventClick = useCallback((event: SxswEvent) => {
+    setSelectedEvent(event);
+    setSpeakerOpen(false);
     setDetailOpen(true);
   }, []);
 
@@ -786,6 +1066,7 @@ export default function Dashboard() {
         open={detailOpen}
         onOpenChange={setDetailOpen}
         onVenueClick={handleVenueClick}
+        onSpeakerClick={handleSpeakerClick}
       />
 
       {selectedVenue && (
@@ -797,6 +1078,15 @@ export default function Dashboard() {
           open={venueOpen}
           onOpenChange={setVenueOpen}
           onEventClick={handleVenueEventClick}
+        />
+      )}
+
+      {selectedSpeaker && (
+        <SpeakerDialog
+          speakerName={selectedSpeaker}
+          open={speakerOpen}
+          onOpenChange={setSpeakerOpen}
+          onEventClick={handleSpeakerEventClick}
         />
       )}
     </div>
