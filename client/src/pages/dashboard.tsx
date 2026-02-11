@@ -839,12 +839,14 @@ function StatCard({
   icon: Icon,
   accent,
   onClick,
+  subtitle,
 }: {
   label: string;
   value: string | number;
   icon: typeof Database;
   accent?: string;
   onClick?: () => void;
+  subtitle?: string;
 }) {
   return (
     <Card
@@ -861,6 +863,9 @@ function StatCard({
         <div className="min-w-0 flex-1">
           <p className="text-sm text-muted-foreground">{label}</p>
           <p className="text-2xl font-semibold tabular-nums">{value}</p>
+          {subtitle && (
+            <p className="text-xs text-muted-foreground mt-0.5" data-testid="text-r2-sync-subtitle">{subtitle}</p>
+          )}
         </div>
         {onClick && (
           <ChevronRight className="w-4 h-4 text-muted-foreground" />
@@ -1358,6 +1363,19 @@ export default function Dashboard() {
     refetchInterval: 5000,
   });
 
+  const r2StatusQuery = useQuery<{
+    configured: boolean;
+    lastSync: {
+      events: { uploaded: number; errors: number };
+      people: { uploaded: number; errors: number };
+      companies: { uploaded: number; errors: number };
+      syncedAt: string;
+    } | null;
+  }>({
+    queryKey: ["/api/r2/status"],
+    refetchInterval: 10000,
+  });
+
   const [browseOpen, setBrowseOpen] = useState(false);
   const [browseType, setBrowseType] = useState<BrowseType>(null);
 
@@ -1404,6 +1422,7 @@ export default function Dashboard() {
       });
       queryClient.invalidateQueries({ queryKey: ["/api/events"] });
       queryClient.invalidateQueries({ queryKey: ["/api/stats"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/r2/status"] });
     },
     onError: (err: Error) => {
       toast({ title: "Error", description: err.message, variant: "destructive" });
@@ -1420,6 +1439,7 @@ export default function Dashboard() {
 
   const events = eventsQuery.data || [];
   const stats = statsQuery.data;
+  const r2Status = r2StatusQuery.data;
   const job = jobQuery.data;
   const isRunning = job?.status === "running" || job?.status === "scraping_details" || job?.status === "running_unofficial";
 
@@ -1608,6 +1628,7 @@ export default function Dashboard() {
             value={stats?.uploadedEvents || 0}
             icon={Cloud}
             accent="bg-chart-2"
+            subtitle={r2Status?.lastSync ? `People: ${r2Status.lastSync.people.uploaded} | Companies: ${r2Status.lastSync.companies.uploaded}` : undefined}
           />
           <StatCard
             label="Presenters"

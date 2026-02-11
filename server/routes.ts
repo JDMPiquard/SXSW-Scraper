@@ -3,7 +3,7 @@ import { createServer, type Server } from "http";
 import { storage } from "./storage";
 import { startScraping, isScrapingActive } from "./scraper";
 import { startUnofficialScraping, isUnofficialScrapingActive } from "./unofficial-scraper";
-import { uploadAllToR2, uploadAllEventsToR2, uploadAllPeopleToR2, uploadAllCompaniesToR2, isR2Configured } from "./r2";
+import { uploadAllToR2, uploadAllEventsToR2, uploadAllPeopleToR2, uploadAllCompaniesToR2, isR2Configured, getLastSyncResult } from "./r2";
 import { enrichSpeaker, enrichCompany, isPerplexityConfigured } from "./perplexity";
 
 export async function registerRoutes(
@@ -218,7 +218,10 @@ export async function registerRoutes(
   });
 
   app.get("/api/r2/status", async (_req, res) => {
-    res.json({ configured: isR2Configured() });
+    res.json({
+      configured: isR2Configured(),
+      lastSync: getLastSyncResult(),
+    });
   });
 
   app.post("/api/r2/upload-all", async (_req, res) => {

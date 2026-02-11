@@ -287,6 +287,17 @@ export async function uploadAllCompaniesToR2(): Promise<{
   return { uploaded, errors };
 }
 
+let lastSyncResult: {
+  events: { uploaded: number; errors: number };
+  people: { uploaded: number; errors: number };
+  companies: { uploaded: number; errors: number };
+  syncedAt: string;
+} | null = null;
+
+export function getLastSyncResult() {
+  return lastSyncResult;
+}
+
 export async function uploadAllToR2(): Promise<{
   events: { uploaded: number; errors: number };
   people: { uploaded: number; errors: number };
@@ -302,6 +313,13 @@ export async function uploadAllToR2(): Promise<{
     `Full R2 sync complete. Events: ${events.uploaded}/${events.uploaded + events.errors}, People: ${people.uploaded}/${people.uploaded + people.errors}, Companies: ${companies.uploaded}/${companies.uploaded + companies.errors}`,
     "r2",
   );
+
+  lastSyncResult = {
+    events,
+    people,
+    companies,
+    syncedAt: new Date().toISOString(),
+  };
 
   return { events, people, companies };
 }
