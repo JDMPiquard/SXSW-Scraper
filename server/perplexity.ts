@@ -41,7 +41,7 @@ COMPANY: [summary about the company, or "N/A" if no company is known]`;
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        model: "llama-3.1-sonar-small-128k-online",
+        model: "sonar",
         messages: [
           {
             role: "system",
@@ -76,11 +76,16 @@ COMPANY: [summary about the company, or "N/A" if no company is known]`;
     const personMatch = content.match(/PERSON:\s*([\s\S]*?)(?=COMPANY:|$)/i);
     const companyMatch = content.match(/COMPANY:\s*([\s\S]*?)$/i);
 
+    const cleanMarkdown = (text: string) =>
+      text.replace(/\*\*/g, "").replace(/\[\d+\]/g, "").replace(/\n{3,}/g, "\n\n").trim();
+
     if (personMatch) {
-      summary = personMatch[1].trim();
+      summary = cleanMarkdown(personMatch[1]);
+    } else {
+      summary = cleanMarkdown(summary);
     }
     if (companyMatch) {
-      const cs = companyMatch[1].trim();
+      const cs = cleanMarkdown(companyMatch[1]);
       if (cs && cs.toLowerCase() !== "n/a") {
         companySummary = cs;
       }
