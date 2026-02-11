@@ -878,12 +878,16 @@ function BrowseDialog({
   onOpenChange,
   onSpeakerClick,
   onCompanyClick,
+  onTrackClick,
+  onEventTypeClick,
 }: {
   browseType: BrowseType;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onSpeakerClick: (name: string) => void;
   onCompanyClick: (name: string) => void;
+  onTrackClick: (track: string) => void;
+  onEventTypeClick: (eventType: string) => void;
 }) {
   const [search, setSearch] = useState("");
 
@@ -1014,9 +1018,11 @@ function BrowseDialog({
       return (
         <div className="space-y-1">
           {items.map((t) => (
-            <div
+            <button
               key={t.track}
-              className="px-3 py-2 rounded-md flex items-center gap-3"
+              onClick={() => { onOpenChange(false); onTrackClick(t.track); }}
+              className="w-full text-left px-3 py-2 rounded-md hover-elevate flex items-center gap-3"
+              data-testid={`browse-track-${t.track}`}
             >
               <div className="w-8 h-8 rounded-full bg-muted flex items-center justify-center flex-shrink-0">
                 <Tag className="w-4 h-4 text-muted-foreground" />
@@ -1027,7 +1033,7 @@ function BrowseDialog({
               <Badge variant="secondary" className="flex-shrink-0">
                 {t.eventCount} {t.eventCount === 1 ? "event" : "events"}
               </Badge>
-            </div>
+            </button>
           ))}
           {items.length === 0 && (
             <p className="text-sm text-muted-foreground text-center py-8">No tracks found</p>
@@ -1043,9 +1049,11 @@ function BrowseDialog({
       return (
         <div className="space-y-1">
           {items.map((t) => (
-            <div
+            <button
               key={t.eventType}
-              className="px-3 py-2 rounded-md flex items-center gap-3"
+              onClick={() => { onOpenChange(false); onEventTypeClick(t.eventType); }}
+              className="w-full text-left px-3 py-2 rounded-md hover-elevate flex items-center gap-3"
+              data-testid={`browse-event-type-${t.eventType}`}
             >
               <div className="w-8 h-8 rounded-full bg-muted flex items-center justify-center flex-shrink-0">
                 <Calendar className="w-4 h-4 text-muted-foreground" />
@@ -1056,7 +1064,7 @@ function BrowseDialog({
               <Badge variant="secondary" className="flex-shrink-0">
                 {t.eventCount} {t.eventCount === 1 ? "event" : "events"}
               </Badge>
-            </div>
+            </button>
           ))}
           {items.length === 0 && (
             <p className="text-sm text-muted-foreground text-center py-8">No event types found</p>
@@ -1289,6 +1297,8 @@ function EventDetailDialog({
 export default function Dashboard() {
   const { toast } = useToast();
   const [searchQuery, setSearchQuery] = useState("");
+  const [filterTrack, setFilterTrack] = useState<string | null>(null);
+  const [filterType, setFilterType] = useState<string | null>(null);
   const [selectedEvent, setSelectedEvent] = useState<SxswEvent | null>(null);
   const [detailOpen, setDetailOpen] = useState(false);
   const [venueOpen, setVenueOpen] = useState(false);
@@ -1364,6 +1374,8 @@ export default function Dashboard() {
   const isRunning = job?.status === "running" || job?.status === "scraping_details";
 
   const filteredEvents = events.filter((e) => {
+    if (filterTrack && !e.tracks?.includes(filterTrack)) return false;
+    if (filterType && e.eventType !== filterType) return false;
     if (!searchQuery) return true;
     const q = searchQuery.toLowerCase();
     return (
@@ -1558,12 +1570,32 @@ export default function Dashboard() {
 
         <div>
           <div className="flex items-center justify-between gap-4 mb-4 flex-wrap">
-            <h2 className="text-lg font-semibold">
-              Events{" "}
-              <span className="text-muted-foreground font-normal text-base">
-                ({filteredEvents.length})
-              </span>
-            </h2>
+            <div className="flex items-center gap-2 flex-wrap">
+              <h2 className="text-lg font-semibold">
+                Events{" "}
+                <span className="text-muted-foreground font-normal text-base">
+                  ({filteredEvents.length})
+                </span>
+              </h2>
+              {filterTrack && (
+                <Badge variant="default" className="gap-1" data-testid="badge-filter-track">
+                  <Tag className="w-3 h-3" />
+                  {filterTrack}
+                  <button onClick={() => setFilterTrack(null)} data-testid="button-clear-track-filter">
+                    <X className="w-3 h-3" />
+                  </button>
+                </Badge>
+              )}
+              {filterType && (
+                <Badge variant="default" className="gap-1" data-testid="badge-filter-type">
+                  <Calendar className="w-3 h-3" />
+                  {filterType}
+                  <button onClick={() => setFilterType(null)} data-testid="button-clear-type-filter">
+                    <X className="w-3 h-3" />
+                  </button>
+                </Badge>
+              )}
+            </div>
             <div className="relative w-full sm:w-72">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
               <Input
@@ -1605,7 +1637,7 @@ export default function Dashboard() {
                   <Search className="w-12 h-12 text-muted-foreground mb-4" />
                   <h3 className="text-base font-medium mb-1">No matching events</h3>
                   <p className="text-sm text-muted-foreground">
-                    Try a different search term.
+                    {filterTrack || filterType ? "Try clearing the active filter." : "Try a different search term."}
                   </p>
                 </>
               )}
@@ -1750,6 +1782,16 @@ export default function Dashboard() {
           setBrowseOpen(false);
           setSelectedCompany(name);
           setCompanyOpen(true);
+        }}
+        onTrackClick={(track) => {
+          setBrowseOpen(false);
+          setFilterTrack(track);
+          setFilterType(null);
+        }}
+        onEventTypeClick={(eventType) => {
+          setBrowseOpen(false);
+          setFilterType(eventType);
+          setFilterTrack(null);
         }}
       />
     </div>
