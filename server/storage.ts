@@ -9,7 +9,7 @@ import {
   sxswEvents,
   scrapeJobs,
 } from "@shared/schema";
-import { eq, desc, sql } from "drizzle-orm";
+import { eq, desc, and, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
 import pg from "pg";
 
@@ -36,6 +36,7 @@ export interface IStorage {
   }>;
   markEventUploaded(id: string, r2Key: string): Promise<void>;
   getUnuploadedEvents(): Promise<SxswEvent[]>;
+  getEventsByVenue(venueBuilding: string): Promise<SxswEvent[]>;
 
   createScrapeJob(job: InsertScrapeJob): Promise<ScrapeJob>;
   updateScrapeJob(
@@ -97,6 +98,10 @@ export class DatabaseStorage implements IStorage {
           startTime: event.startTime,
           endTime: event.endTime,
           venue: event.venue,
+          venueBuilding: event.venueBuilding,
+          venueAddress: event.venueAddress,
+          venueLat: event.venueLat,
+          venueLon: event.venueLon,
           venueUrl: event.venueUrl,
           eventType: event.eventType,
           eventUrl: event.eventUrl,
@@ -147,6 +152,14 @@ export class DatabaseStorage implements IStorage {
       .select()
       .from(sxswEvents)
       .where(eq(sxswEvents.r2Uploaded, false));
+  }
+
+  async getEventsByVenue(venueBuilding: string): Promise<SxswEvent[]> {
+    return db
+      .select()
+      .from(sxswEvents)
+      .where(eq(sxswEvents.venueBuilding, venueBuilding))
+      .orderBy(sxswEvents.date, sxswEvents.startTime);
   }
 
   async createScrapeJob(job: InsertScrapeJob): Promise<ScrapeJob> {

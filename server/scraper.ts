@@ -111,8 +111,20 @@ interface EventApiResponse {
   venue?: {
     name?: string;
     root_name?: string;
+    parent_venue_name?: string;
     address?: string;
     id?: string;
+    location?: {
+      address?: string;
+      lat_lon?: [number, number];
+      city?: string;
+      state?: string;
+      name?: string;
+    };
+    root?: {
+      name?: string;
+      id?: string;
+    };
   } | null;
   contributors?: Array<{
     name: string;
@@ -224,15 +236,29 @@ function apiResponseToEvent(
   if (api.focus_area) tracks.push(api.focus_area);
   if (api.summit_display_name) tracks.push(api.summit_display_name);
 
-  let venue = "";
+  let venueName = "";
+  let venueBuilding: string | undefined;
+  let venueAddress: string | undefined;
+  let venueLat: string | undefined;
+  let venueLon: string | undefined;
+
   if (api.venue) {
-    const parts = [api.venue.root_name, api.venue.name].filter(Boolean);
-    venue = parts.join(" / ");
+    venueName = api.venue.name || "";
+    venueBuilding = api.venue.parent_venue_name || api.venue.root?.name || api.venue.location?.name || undefined;
+    if (api.venue.location) {
+      const loc = api.venue.location;
+      const addrParts = [loc.address, loc.city, loc.state].filter(Boolean);
+      venueAddress = addrParts.join(", ") || undefined;
+      if (loc.lat_lon && loc.lat_lon.length === 2) {
+        venueLat = String(loc.lat_lon[0]);
+        venueLon = String(loc.lat_lon[1]);
+      }
+    }
   }
-  if (!venue && searchHit?._source?.venue) {
+  if (!venueName && searchHit?._source?.venue) {
     const sv = searchHit._source.venue;
-    const parts = [sv.root, sv.name].filter(Boolean);
-    venue = parts.join(" / ");
+    venueName = sv.name || "";
+    venueBuilding = sv.root || undefined;
   }
 
   let venueUrl: string | undefined;
@@ -261,7 +287,11 @@ function apiResponseToEvent(
     date: formatDate(api.date) || searchHit?._source?.date || undefined,
     startTime: formatTime(api.start_time),
     endTime: formatTime(api.end_time),
-    venue: venue || undefined,
+    venue: venueName || undefined,
+    venueBuilding,
+    venueAddress,
+    venueLat,
+    venueLon,
     venueUrl,
     eventType: eventType || undefined,
     eventUrl: `${BASE_URL}/${YEAR}/events/${api.event_id || api.id}`,

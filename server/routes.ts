@@ -61,6 +61,19 @@ export async function registerRoutes(
     }
   });
 
+  app.get("/api/venues", async (req, res) => {
+    try {
+      const building = req.query.building as string;
+      if (!building) {
+        return res.status(400).json({ message: "building query parameter required" });
+      }
+      const events = await storage.getEventsByVenue(building);
+      res.json(events);
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
   app.get("/api/r2/status", async (_req, res) => {
     res.json({ configured: isR2Configured() });
   });

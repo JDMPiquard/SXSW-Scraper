@@ -10,7 +10,6 @@ import { Separator } from "@/components/ui/separator";
 import { useToast } from "@/hooks/use-toast";
 import {
   Play,
-  RefreshCw,
   Upload,
   Search,
   Calendar,
@@ -24,16 +23,210 @@ import {
   CheckCircle2,
   Loader2,
   ChevronRight,
+  ChevronLeft,
   X,
+  Navigation,
 } from "lucide-react";
 import type { SxswEvent, ScrapeJob } from "@shared/schema";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
 import {
   Dialog,
   DialogContent,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import L from "leaflet";
+import "leaflet/dist/leaflet.css";
+
+function formatVenueDisplay(event: SxswEvent): string {
+  if (event.venueBuilding && event.venue && event.venueBuilding !== event.venue) {
+    return `${event.venueBuilding} - ${event.venue}`;
+  }
+  return event.venueBuilding || event.venue || "";
+}
+
+function VenueMap({ lat, lon, name }: { lat: number; lon: number; name: string }) {
+  const mapRef = useRef<HTMLDivElement>(null);
+  const mapInstanceRef = useRef<L.Map | null>(null);
+
+  useEffect(() => {
+    if (!mapRef.current) return;
+
+    if (mapInstanceRef.current) {
+      mapInstanceRef.current.remove();
+      mapInstanceRef.current = null;
+    }
+
+    const map = L.map(mapRef.current).setView([lat, lon], 16);
+    mapInstanceRef.current = map;
+
+    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
+    }).addTo(map);
+
+    const icon = L.divIcon({
+      html: `<div style="background:hsl(var(--primary));width:24px;height:24px;border-radius:50%;border:3px solid white;box-shadow:0 2px 6px rgba(0,0,0,0.3);"></div>`,
+      iconSize: [24, 24],
+      iconAnchor: [12, 12],
+      className: "",
+    });
+
+    L.marker([lat, lon], { icon }).addTo(map).bindPopup(name);
+
+    setTimeout(() => map.invalidateSize(), 100);
+
+    return () => {
+      if (mapInstanceRef.current) {
+        mapInstanceRef.current.remove();
+        mapInstanceRef.current = null;
+      }
+    };
+  }, [lat, lon, name]);
+
+  return <div ref={mapRef} className="w-full h-full rounded-md" data-testid="map-venue" />;
+}
+
+function VenueDialog({
+  venueBuilding,
+  venueAddress,
+  venueLat,
+  venueLon,
+  open,
+  onOpenChange,
+  onEventClick,
+}: {
+  venueBuilding: string;
+  venueAddress?: string | null;
+  venueLat?: string | null;
+  venueLon?: string | null;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onEventClick: (event: SxswEvent) => void;
+}) {
+  const venueEventsQuery = useQuery<SxswEvent[]>({
+    queryKey: ["/api/venues", venueBuilding],
+    queryFn: async () => {
+      const res = await fetch(`/api/venues?building=${encodeURIComponent(venueBuilding)}`);
+      if (!res.ok) throw new Error("Failed to fetch venue events");
+      return res.json();
+    },
+    enabled: open && !!venueBuilding,
+  });
+
+  const events = venueEventsQuery.data || [];
+
+  const eventsByDate: Record<string, SxswEvent[]> = {};
+  events.forEach((e) => {
+    const day = e.date || "TBD";
+    if (!eventsByDate[day]) eventsByDate[day] = [];
+    eventsByDate[day].push(e);
+  });
+
+  const hasMap = venueLat && venueLon;
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle className="text-xl leading-tight pr-6 flex items-center gap-2">
+            <MapPin className="w-5 h-5 shrink-0" />
+            {venueBuilding}
+          </DialogTitle>
+        </DialogHeader>
+
+        <div className="space-y-4 mt-2">
+          {venueAddress && (
+            <div className="flex items-start gap-2 text-sm text-muted-foreground">
+              <Navigation className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>{venueAddress}</span>
+            </div>
+          )}
+
+          {hasMap && (
+            <div className="h-56 rounded-md overflow-hidden border">
+              <VenueMap
+                lat={parseFloat(venueLat)}
+                lon={parseFloat(venueLon)}
+                name={venueBuilding}
+              />
+            </div>
+          )}
+
+          {hasMap && (
+            <a
+              href={`https://www.google.com/maps/dir/?api=1&destination=${venueLat},${venueLon}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-sm text-primary underline-offset-2 hover:underline inline-flex items-center gap-1"
+              data-testid="link-directions"
+            >
+              Get directions
+              <ChevronRight className="w-3 h-3" />
+            </a>
+          )}
+
+          <Separator />
+
+          <div>
+            <h4 className="text-sm font-medium mb-3">
+              Events at this location
+              <span className="text-muted-foreground font-normal ml-1">({events.length})</span>
+            </h4>
+
+            {venueEventsQuery.isLoading ? (
+              <div className="flex items-center justify-center py-8">
+                <Loader2 className="w-5 h-5 animate-spin text-muted-foreground" />
+              </div>
+            ) : events.length === 0 ? (
+              <p className="text-sm text-muted-foreground py-4">No events found at this location.</p>
+            ) : (
+              <ScrollArea className="max-h-[40vh]">
+                <div className="space-y-4">
+                  {Object.entries(eventsByDate).map(([date, dayEvents]) => (
+                    <div key={date}>
+                      <div className="flex items-center gap-2 mb-2">
+                        <Calendar className="w-3.5 h-3.5 text-muted-foreground" />
+                        <h5 className="text-xs font-medium text-muted-foreground uppercase tracking-wide">
+                          {date}
+                        </h5>
+                      </div>
+                      <div className="space-y-1">
+                        {dayEvents.map((event) => (
+                          <div
+                            key={event.id}
+                            className="flex items-center gap-3 p-2 rounded-md hover-elevate cursor-pointer"
+                            onClick={() => onEventClick(event)}
+                            data-testid={`venue-event-${event.eventId}`}
+                          >
+                            <div className="text-xs text-muted-foreground w-24 shrink-0 tabular-nums">
+                              {event.startTime || "TBD"}
+                              {event.endTime && ` - ${event.endTime}`}
+                            </div>
+                            <div className="flex-1 min-w-0">
+                              <p className="text-sm font-medium truncate">{event.title}</p>
+                              {event.venue && event.venue !== venueBuilding && (
+                                <p className="text-xs text-muted-foreground">{event.venue}</p>
+                              )}
+                            </div>
+                            {event.eventType && (
+                              <Badge variant="secondary" className="text-xs shrink-0">
+                                {event.eventType}
+                              </Badge>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </ScrollArea>
+            )}
+          </div>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
 
 function StatCard({
   label,
@@ -67,12 +260,16 @@ function EventDetailDialog({
   event,
   open,
   onOpenChange,
+  onVenueClick,
 }: {
   event: SxswEvent | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  onVenueClick: (event: SxswEvent) => void;
 }) {
   if (!event) return null;
+
+  const venueDisplay = formatVenueDisplay(event);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -107,11 +304,20 @@ function EventDetailDialog({
             </div>
           )}
 
-          {event.venue && (
-            <div className="flex items-center gap-2 text-sm text-muted-foreground">
+          {venueDisplay && (
+            <button
+              className="flex items-center gap-2 text-sm text-primary hover:underline underline-offset-2 cursor-pointer"
+              onClick={() => onVenueClick(event)}
+              data-testid="button-venue-link"
+            >
               <MapPin className="w-4 h-4 shrink-0" />
-              <span>{event.venue}</span>
-            </div>
+              <span>{venueDisplay}</span>
+              {event.venueAddress && (
+                <span className="text-muted-foreground font-normal ml-1">
+                  ({event.venueAddress})
+                </span>
+              )}
+            </button>
           )}
 
           {event.presentedBy && (
@@ -226,6 +432,13 @@ export default function Dashboard() {
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedEvent, setSelectedEvent] = useState<SxswEvent | null>(null);
   const [detailOpen, setDetailOpen] = useState(false);
+  const [venueOpen, setVenueOpen] = useState(false);
+  const [selectedVenue, setSelectedVenue] = useState<{
+    building: string;
+    address?: string | null;
+    lat?: string | null;
+    lon?: string | null;
+  } | null>(null);
 
   const eventsQuery = useQuery<SxswEvent[]>({
     queryKey: ["/api/events"],
@@ -289,6 +502,7 @@ export default function Dashboard() {
       e.title.toLowerCase().includes(q) ||
       e.description?.toLowerCase().includes(q) ||
       e.venue?.toLowerCase().includes(q) ||
+      e.venueBuilding?.toLowerCase().includes(q) ||
       e.eventType?.toLowerCase().includes(q) ||
       e.tags?.some((t) => t.toLowerCase().includes(q)) ||
       e.tracks?.some((t) => t.toLowerCase().includes(q)) ||
@@ -299,6 +513,24 @@ export default function Dashboard() {
   const progress = job && job.totalEvents
     ? Math.round((job.scrapedEvents! / job.totalEvents) * 100)
     : 0;
+
+  const handleVenueClick = useCallback((event: SxswEvent) => {
+    if (!event.venueBuilding) return;
+    setSelectedVenue({
+      building: event.venueBuilding,
+      address: event.venueAddress,
+      lat: event.venueLat,
+      lon: event.venueLon,
+    });
+    setDetailOpen(false);
+    setVenueOpen(true);
+  }, []);
+
+  const handleVenueEventClick = useCallback((event: SxswEvent) => {
+    setSelectedEvent(event);
+    setVenueOpen(false);
+    setDetailOpen(true);
+  }, []);
 
   return (
     <div className="min-h-screen bg-background">
@@ -466,73 +698,83 @@ export default function Dashboard() {
           ) : (
             <ScrollArea className="h-[calc(100vh-420px)]">
               <div className="space-y-2">
-                {filteredEvents.map((event) => (
-                  <Card
-                    key={event.id}
-                    className="p-4 hover-elevate cursor-pointer"
-                    onClick={() => {
-                      setSelectedEvent(event);
-                      setDetailOpen(true);
-                    }}
-                    data-testid={`card-event-${event.eventId}`}
-                  >
-                    <div className="flex items-start gap-3">
-                      <div className="flex-1 min-w-0 space-y-1.5">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <h3 className="text-sm font-medium leading-snug truncate max-w-md">
-                            {event.title}
-                          </h3>
-                          {event.eventType && (
-                            <Badge variant="secondary" className="text-xs shrink-0">
-                              {event.eventType}
-                            </Badge>
-                          )}
-                        </div>
-                        <div className="flex items-center gap-4 flex-wrap text-xs text-muted-foreground">
-                          {event.date && (
-                            <span className="flex items-center gap-1">
-                              <Calendar className="w-3 h-3" />
-                              {event.date}
-                            </span>
-                          )}
-                          {event.startTime && (
-                            <span className="flex items-center gap-1">
-                              <Clock className="w-3 h-3" />
-                              {event.startTime}
-                              {event.endTime && ` - ${event.endTime}`}
-                            </span>
-                          )}
-                          {event.venue && (
-                            <span className="flex items-center gap-1">
-                              <MapPin className="w-3 h-3" />
-                              {event.venue}
-                            </span>
-                          )}
-                        </div>
-                        {event.tags && event.tags.length > 0 && (
-                          <div className="flex gap-1 flex-wrap">
-                            {event.tags.slice(0, 4).map((tag) => (
-                              <Badge key={tag} variant="outline" className="text-xs">
-                                {tag}
+                {filteredEvents.map((event) => {
+                  const venueDisplay = formatVenueDisplay(event);
+                  return (
+                    <Card
+                      key={event.id}
+                      className="p-4 hover-elevate cursor-pointer"
+                      onClick={() => {
+                        setSelectedEvent(event);
+                        setDetailOpen(true);
+                      }}
+                      data-testid={`card-event-${event.eventId}`}
+                    >
+                      <div className="flex items-start gap-3">
+                        <div className="flex-1 min-w-0 space-y-1.5">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <h3 className="text-sm font-medium leading-snug truncate max-w-md">
+                              {event.title}
+                            </h3>
+                            {event.eventType && (
+                              <Badge variant="secondary" className="text-xs shrink-0">
+                                {event.eventType}
                               </Badge>
-                            ))}
-                            {event.tags.length > 4 && (
-                              <span className="text-xs text-muted-foreground">
-                                +{event.tags.length - 4} more
-                              </span>
                             )}
                           </div>
-                        )}
+                          <div className="flex items-center gap-4 flex-wrap text-xs text-muted-foreground">
+                            {event.date && (
+                              <span className="flex items-center gap-1">
+                                <Calendar className="w-3 h-3" />
+                                {event.date}
+                              </span>
+                            )}
+                            {event.startTime && (
+                              <span className="flex items-center gap-1">
+                                <Clock className="w-3 h-3" />
+                                {event.startTime}
+                                {event.endTime && ` - ${event.endTime}`}
+                              </span>
+                            )}
+                            {venueDisplay && (
+                              <button
+                                className="flex items-center gap-1 text-primary hover:underline underline-offset-2"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleVenueClick(event);
+                                }}
+                                data-testid={`button-venue-${event.eventId}`}
+                              >
+                                <MapPin className="w-3 h-3" />
+                                {venueDisplay}
+                              </button>
+                            )}
+                          </div>
+                          {event.tags && event.tags.length > 0 && (
+                            <div className="flex gap-1 flex-wrap">
+                              {event.tags.slice(0, 4).map((tag) => (
+                                <Badge key={tag} variant="outline" className="text-xs">
+                                  {tag}
+                                </Badge>
+                              ))}
+                              {event.tags.length > 4 && (
+                                <span className="text-xs text-muted-foreground">
+                                  +{event.tags.length - 4} more
+                                </span>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          {event.r2Uploaded && (
+                            <CheckCircle2 className="w-4 h-4 text-green-600 dark:text-green-400" />
+                          )}
+                          <ChevronRight className="w-4 h-4 text-muted-foreground" />
+                        </div>
                       </div>
-                      <div className="flex items-center gap-2 shrink-0">
-                        {event.r2Uploaded && (
-                          <CheckCircle2 className="w-4 h-4 text-green-600 dark:text-green-400" />
-                        )}
-                        <ChevronRight className="w-4 h-4 text-muted-foreground" />
-                      </div>
-                    </div>
-                  </Card>
-                ))}
+                    </Card>
+                  );
+                })}
               </div>
             </ScrollArea>
           )}
@@ -543,7 +785,20 @@ export default function Dashboard() {
         event={selectedEvent}
         open={detailOpen}
         onOpenChange={setDetailOpen}
+        onVenueClick={handleVenueClick}
       />
+
+      {selectedVenue && (
+        <VenueDialog
+          venueBuilding={selectedVenue.building}
+          venueAddress={selectedVenue.address}
+          venueLat={selectedVenue.lat}
+          venueLon={selectedVenue.lon}
+          open={venueOpen}
+          onOpenChange={setVenueOpen}
+          onEventClick={handleVenueEventClick}
+        />
+      )}
     </div>
   );
 }
