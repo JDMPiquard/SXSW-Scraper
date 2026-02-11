@@ -4,7 +4,7 @@ import { log } from "./index";
 import { randomUUID } from "crypto";
 
 const BASE_URL = "https://schedule.sxsw.com";
-const YEAR = "2025";
+const YEAR = "2026";
 const DELAY_MS = 300;
 const BATCH_SIZE = 10;
 

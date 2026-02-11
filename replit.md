@@ -13,8 +13,9 @@ A full-stack application that scrapes all events from the official SXSW 2025 sch
 
 ### Scraping Strategy
 The SXSW schedule site is a SPA (Single Page Application). We discovered hidden internal APIs:
-1. **Search API**: `POST /{year}/search` with CSRF token - returns all event IDs (4471+ events)
+1. **Search API**: `POST /{year}/search` with CSRF token - returns all event IDs
 2. **Event Details API**: `GET /api/web/{year}/events/{eventId}` - returns rich JSON for individual events
+Currently targeting SXSW 2026.
 
 The scraper:
 1. Fetches CSRF token from the HTML page
