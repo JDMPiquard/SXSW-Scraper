@@ -1,38 +1,179 @@
-import { type User, type InsertUser } from "@shared/schema";
-import { randomUUID } from "crypto";
+import {
+  type User,
+  type InsertUser,
+  type SxswEvent,
+  type InsertSxswEvent,
+  type ScrapeJob,
+  type InsertScrapeJob,
+  users,
+  sxswEvents,
+  scrapeJobs,
+} from "@shared/schema";
+import { eq, desc, sql } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/node-postgres";
+import pg from "pg";
 
-// modify the interface with any CRUD methods
-// you might need
+const pool = new pg.Pool({
+  connectionString: process.env.DATABASE_URL,
+});
+
+export const db = drizzle(pool);
 
 export interface IStorage {
   getUser(id: string): Promise<User | undefined>;
   getUserByUsername(username: string): Promise<User | undefined>;
   createUser(user: InsertUser): Promise<User>;
+
+  getAllEvents(): Promise<SxswEvent[]>;
+  getEventById(id: string): Promise<SxswEvent | undefined>;
+  getEventByEventId(eventId: string): Promise<SxswEvent | undefined>;
+  upsertEvent(event: InsertSxswEvent): Promise<SxswEvent>;
+  getEventStats(): Promise<{
+    totalEvents: number;
+    uploadedEvents: number;
+    uniqueTracks: number;
+    uniqueTypes: number;
+  }>;
+  markEventUploaded(id: string, r2Key: string): Promise<void>;
+  getUnuploadedEvents(): Promise<SxswEvent[]>;
+
+  createScrapeJob(job: InsertScrapeJob): Promise<ScrapeJob>;
+  updateScrapeJob(
+    id: string,
+    updates: Partial<ScrapeJob>,
+  ): Promise<ScrapeJob | undefined>;
+  getLatestScrapeJob(): Promise<ScrapeJob | null>;
 }
 
-export class MemStorage implements IStorage {
-  private users: Map<string, User>;
-
-  constructor() {
-    this.users = new Map();
-  }
-
+export class DatabaseStorage implements IStorage {
   async getUser(id: string): Promise<User | undefined> {
-    return this.users.get(id);
+    const [user] = await db.select().from(users).where(eq(users.id, id));
+    return user;
   }
 
   async getUserByUsername(username: string): Promise<User | undefined> {
-    return Array.from(this.users.values()).find(
-      (user) => user.username === username,
-    );
+    const [user] = await db
+      .select()
+      .from(users)
+      .where(eq(users.username, username));
+    return user;
   }
 
   async createUser(insertUser: InsertUser): Promise<User> {
-    const id = randomUUID();
-    const user: User = { ...insertUser, id };
-    this.users.set(id, user);
+    const [user] = await db.insert(users).values(insertUser).returning();
     return user;
+  }
+
+  async getAllEvents(): Promise<SxswEvent[]> {
+    return db.select().from(sxswEvents).orderBy(sxswEvents.date, sxswEvents.startTime);
+  }
+
+  async getEventById(id: string): Promise<SxswEvent | undefined> {
+    const [event] = await db
+      .select()
+      .from(sxswEvents)
+      .where(eq(sxswEvents.id, id));
+    return event;
+  }
+
+  async getEventByEventId(eventId: string): Promise<SxswEvent | undefined> {
+    const [event] = await db
+      .select()
+      .from(sxswEvents)
+      .where(eq(sxswEvents.eventId, eventId));
+    return event;
+  }
+
+  async upsertEvent(event: InsertSxswEvent): Promise<SxswEvent> {
+    const [result] = await db
+      .insert(sxswEvents)
+      .values(event)
+      .onConflictDoUpdate({
+        target: sxswEvents.eventId,
+        set: {
+          title: event.title,
+          description: event.description,
+          date: event.date,
+          startTime: event.startTime,
+          endTime: event.endTime,
+          venue: event.venue,
+          venueUrl: event.venueUrl,
+          eventType: event.eventType,
+          eventUrl: event.eventUrl,
+          tags: event.tags,
+          tracks: event.tracks,
+          speakers: event.speakers,
+          imageUrl: event.imageUrl,
+          presentedBy: event.presentedBy,
+        },
+      })
+      .returning();
+    return result;
+  }
+
+  async getEventStats() {
+    const totalResult = await db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(sxswEvents);
+    const uploadedResult = await db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(sxswEvents)
+      .where(eq(sxswEvents.r2Uploaded, true));
+
+    const tracksResult = await db.execute(
+      sql`SELECT count(DISTINCT unnest) as count FROM (SELECT unnest(tracks) FROM sxsw_events WHERE tracks IS NOT NULL) t`,
+    );
+    const typesResult = await db.execute(
+      sql`SELECT count(DISTINCT event_type)::int as count FROM sxsw_events WHERE event_type IS NOT NULL`,
+    );
+
+    return {
+      totalEvents: totalResult[0]?.count || 0,
+      uploadedEvents: uploadedResult[0]?.count || 0,
+      uniqueTracks: Number((tracksResult as any).rows?.[0]?.count || 0),
+      uniqueTypes: Number((typesResult as any).rows?.[0]?.count || 0),
+    };
+  }
+
+  async markEventUploaded(id: string, r2Key: string): Promise<void> {
+    await db
+      .update(sxswEvents)
+      .set({ r2Uploaded: true, r2Key })
+      .where(eq(sxswEvents.id, id));
+  }
+
+  async getUnuploadedEvents(): Promise<SxswEvent[]> {
+    return db
+      .select()
+      .from(sxswEvents)
+      .where(eq(sxswEvents.r2Uploaded, false));
+  }
+
+  async createScrapeJob(job: InsertScrapeJob): Promise<ScrapeJob> {
+    const [result] = await db.insert(scrapeJobs).values(job).returning();
+    return result;
+  }
+
+  async updateScrapeJob(
+    id: string,
+    updates: Partial<ScrapeJob>,
+  ): Promise<ScrapeJob | undefined> {
+    const [result] = await db
+      .update(scrapeJobs)
+      .set(updates)
+      .where(eq(scrapeJobs.id, id))
+      .returning();
+    return result;
+  }
+
+  async getLatestScrapeJob(): Promise<ScrapeJob | null> {
+    const [job] = await db
+      .select()
+      .from(scrapeJobs)
+      .orderBy(desc(scrapeJobs.startedAt))
+      .limit(1);
+    return job || null;
   }
 }
 
-export const storage = new MemStorage();
+export const storage = new DatabaseStorage();

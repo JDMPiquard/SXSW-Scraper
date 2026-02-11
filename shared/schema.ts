@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { pgTable, text, varchar } from "drizzle-orm/pg-core";
+import { pgTable, text, varchar, integer, boolean, timestamp, jsonb } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
 
@@ -16,3 +16,61 @@ export const insertUserSchema = createInsertSchema(users).pick({
 
 export type InsertUser = z.infer<typeof insertUserSchema>;
 export type User = typeof users.$inferSelect;
+
+export const sxswEvents = pgTable("sxsw_events", {
+  id: varchar("id").primaryKey(),
+  eventId: text("event_id").notNull().unique(),
+  title: text("title").notNull(),
+  description: text("description"),
+  date: text("date"),
+  startTime: text("start_time"),
+  endTime: text("end_time"),
+  venue: text("venue"),
+  venueUrl: text("venue_url"),
+  eventType: text("event_type"),
+  eventUrl: text("event_url").notNull(),
+  tags: text("tags").array(),
+  tracks: text("tracks").array(),
+  speakers: jsonb("speakers").$type<SpeakerInfo[]>(),
+  imageUrl: text("image_url"),
+  presentedBy: text("presented_by"),
+  r2Uploaded: boolean("r2_uploaded").default(false),
+  r2Key: text("r2_key"),
+  scrapedAt: timestamp("scraped_at").defaultNow(),
+});
+
+export const insertSxswEventSchema = createInsertSchema(sxswEvents).omit({
+  scrapedAt: true,
+});
+
+export type InsertSxswEvent = z.infer<typeof insertSxswEventSchema>;
+export type SxswEvent = typeof sxswEvents.$inferSelect;
+
+export interface SpeakerInfo {
+  name: string;
+  title?: string;
+  company?: string;
+  imageUrl?: string;
+  profileUrl?: string;
+}
+
+export const scrapeJobs = pgTable("scrape_jobs", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  status: text("status").notNull().default("pending"),
+  totalEvents: integer("total_events").default(0),
+  scrapedEvents: integer("scraped_events").default(0),
+  uploadedEvents: integer("uploaded_events").default(0),
+  errors: integer("errors").default(0),
+  errorMessages: text("error_messages").array(),
+  startedAt: timestamp("started_at").defaultNow(),
+  completedAt: timestamp("completed_at"),
+});
+
+export const insertScrapeJobSchema = createInsertSchema(scrapeJobs).omit({
+  id: true,
+  startedAt: true,
+  completedAt: true,
+});
+
+export type InsertScrapeJob = z.infer<typeof insertScrapeJobSchema>;
+export type ScrapeJob = typeof scrapeJobs.$inferSelect;
