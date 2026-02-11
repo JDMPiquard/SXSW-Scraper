@@ -35,6 +35,7 @@ import {
 } from "lucide-react";
 import type { SxswEvent, ScrapeJob, SpeakerInfo, SpeakerEnrichment } from "@shared/schema";
 import { useState, useEffect, useRef, useCallback } from "react";
+import { Link } from "wouter";
 import {
   Dialog,
   DialogContent,
@@ -1529,6 +1530,12 @@ export default function Dashboard() {
               </p>
             </div>
             <div className="flex items-center gap-2 flex-wrap">
+              <Link href="/search">
+                <Button variant="default" data-testid="button-ai-search-nav">
+                  <Sparkles className="w-4 h-4 mr-2" />
+                  AI Search
+                </Button>
+              </Link>
               <Button
                 onClick={() => scrapeMutation.mutate()}
                 disabled={isRunning || scrapeMutation.isPending}

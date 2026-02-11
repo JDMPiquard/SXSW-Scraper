@@ -263,6 +263,55 @@ export async function registerRoutes(
     }
   });
 
+  app.post("/api/ai-search", async (req, res) => {
+    try {
+      const { query, maxResults } = req.body;
+      if (!query || typeof query !== "string") {
+        return res.status(400).json({ message: "query is required" });
+      }
+
+      const accountId = process.env.R2_ACCOUNT_ID;
+      const apiToken = process.env.CLOUDFLARE_AI_SEARCH_API_TOKEN;
+      const autoragName = "sxsw-explorer";
+
+      if (!accountId || !apiToken) {
+        return res.status(400).json({
+          message: "Cloudflare AI Search is not configured. Set R2_ACCOUNT_ID and CLOUDFLARE_AI_SEARCH_API_TOKEN.",
+        });
+      }
+
+      const searchUrl = `https://api.cloudflare.com/client/v4/accounts/${accountId}/autorag/rags/${autoragName}/ai-search`;
+
+      const cfResponse = await fetch(searchUrl, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${apiToken}`,
+        },
+        body: JSON.stringify({
+          query,
+          rewrite_query: true,
+          max_num_results: maxResults || 10,
+        }),
+      });
+
+      if (!cfResponse.ok) {
+        const errorText = await cfResponse.text();
+        console.error("Cloudflare AI Search error:", cfResponse.status, errorText);
+        return res.status(cfResponse.status).json({
+          message: `Cloudflare AI Search error: ${cfResponse.statusText}`,
+          details: errorText,
+        });
+      }
+
+      const data = await cfResponse.json();
+      res.json(data);
+    } catch (err: any) {
+      console.error("AI Search error:", err);
+      res.status(500).json({ message: err.message });
+    }
+  });
+
   app.post("/api/r2/upload-companies", async (_req, res) => {
     try {
       if (!isR2Configured()) {
