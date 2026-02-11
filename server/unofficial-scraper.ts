@@ -650,8 +650,13 @@ function formatDateStr(dateStr?: string): string | undefined {
 function formatTimeStr(timeStr?: string): string | undefined {
   if (!timeStr) return undefined;
   try {
-    if (/^\d{2}:\d{2}(:\d{2})?$/.test(timeStr)) {
-      const [h, m] = timeStr.split(":").map(Number);
+    const alreadyFormatted = /^\d{1,2}:\d{2}\s*(AM|PM)$/i.test(timeStr.trim());
+    if (alreadyFormatted) return timeStr.trim();
+
+    const match = timeStr.match(/^(\d{1,2}):(\d{2})/);
+    if (match) {
+      const h = parseInt(match[1], 10);
+      const m = parseInt(match[2], 10);
       const period = h >= 12 ? "PM" : "AM";
       const hour12 = h % 12 || 12;
       return `${hour12}:${String(m).padStart(2, "0")} ${period}`;
@@ -740,7 +745,7 @@ function scrapedToInsertEvent(scraped: ScrapedEvent): InsertSxswEvent {
     eventType,
     eventUrl: scraped.rsvpUrl,
     tags: [...new Set(tags)],
-    tracks: ["Unofficial"],
+    tracks: null,
     speakers: speakers.length > 0 ? speakers : undefined,
     imageUrl: scraped.imageUrl || undefined,
     presentedBy: scraped.organizer || undefined,
