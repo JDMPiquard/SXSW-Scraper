@@ -24,14 +24,15 @@ export async function enrichSpeaker(
   }
 
   const companyContext = speakerCompany ? ` who works at ${speakerCompany}` : "";
-  const prompt = `Provide a brief professional summary about ${speakerName}${companyContext}. Include:
-1. Their professional background and current role
-2. Notable achievements or expertise areas
-3. If they work at a company, briefly describe what the company does
+  const prompt = `Provide a detailed professional summary about ${speakerName}${companyContext}. Include the following structured sections:
 
-Keep the response concise (3-5 sentences for the person, 2-3 sentences for the company). Format the response as:
-PERSON: [summary about the person]
-COMPANY: [summary about the company, or "N/A" if no company is known]`;
+PERSON_SUMMARY: A 4-6 sentence summary covering their professional background, current role, notable achievements, and expertise areas.
+PERSON_LOCATION: The city and country where the person is based (e.g. "Austin, TX, USA"). Write "Unknown" if not found.
+KEY_INTERESTS: A comma-separated list of their key professional interests, topics they speak about, or areas of expertise (e.g. "AI, creator economy, digital media, startup growth").
+LINKEDIN: Their LinkedIn profile URL if available (e.g. "https://linkedin.com/in/username"). Write "N/A" if not found.
+COMPANY_SUMMARY: A 3-4 sentence summary about their company including what it does, its mission, and its significance. Write "N/A" if no company is known.
+COMPANY_LOCATION: The city and country where the company is headquartered (e.g. "San Francisco, CA, USA"). Write "Unknown" if not found or no company.
+COMPANY_WEBSITE: The company's official website URL (e.g. "https://example.com"). Write "N/A" if not found or no company.`;
 
   try {
     const response = await fetch(PERPLEXITY_API_URL, {
@@ -70,26 +71,28 @@ COMPANY: [summary about the company, or "N/A" if no company is known]`;
     const content = data.choices?.[0]?.message?.content || "";
     const citations = data.citations || [];
 
-    let summary = content;
-    let companySummary = "";
-
-    const personMatch = content.match(/PERSON:\s*([\s\S]*?)(?=COMPANY:|$)/i);
-    const companyMatch = content.match(/COMPANY:\s*([\s\S]*?)$/i);
-
     const cleanMarkdown = (text: string) =>
-      text.replace(/\*\*/g, "").replace(/\[\d+\]/g, "").replace(/\n{3,}/g, "\n\n").trim();
+      text.replace(/\*\*/g, "").replace(/\[\d+\]/g, "").replace(/#{1,4}\s*/g, "").replace(/\n{3,}/g, "\n\n").trim();
 
-    if (personMatch) {
-      summary = cleanMarkdown(personMatch[1]);
-    } else {
-      summary = cleanMarkdown(summary);
-    }
-    if (companyMatch) {
-      const cs = cleanMarkdown(companyMatch[1]);
-      if (cs && cs.toLowerCase() !== "n/a") {
-        companySummary = cs;
-      }
-    }
+    const cleaned = cleanMarkdown(content);
+
+    const extractField = (label: string, nextLabels: string[]): string => {
+      const nextPattern = nextLabels.map(l => l + ":?").join("|");
+      const regex = new RegExp(`${label}:?\\s*([\\s\\S]*?)(?=${nextPattern}|$)`, "i");
+      const match = cleaned.match(regex);
+      if (!match) return "";
+      const val = match[1].replace(/\n{3,}/g, "\n\n").trim();
+      return (val.toLowerCase() === "n/a" || val.toLowerCase() === "unknown") ? "" : val;
+    };
+
+    const allLabels = ["PERSON_SUMMARY", "PERSON_LOCATION", "KEY_INTERESTS", "LINKEDIN", "COMPANY_SUMMARY", "COMPANY_LOCATION", "COMPANY_WEBSITE"];
+    const summary = extractField("PERSON_SUMMARY", allLabels) || cleanMarkdown(content);
+    const personLocation = extractField("PERSON_LOCATION", allLabels);
+    const keyInterests = extractField("KEY_INTERESTS", allLabels);
+    const linkedinUrl = extractField("LINKEDIN", allLabels);
+    const companySummary = extractField("COMPANY_SUMMARY", allLabels);
+    const companyLocation = extractField("COMPANY_LOCATION", allLabels);
+    const companyWebsite = extractField("COMPANY_WEBSITE", allLabels);
 
     const enrichment = await storage.saveSpeakerEnrichment({
       speakerName,
@@ -97,6 +100,11 @@ COMPANY: [summary about the company, or "N/A" if no company is known]`;
       entityId: entityId || null,
       summary,
       companySummary: companySummary || null,
+      personLocation: personLocation || null,
+      companyLocation: companyLocation || null,
+      keyInterests: keyInterests || null,
+      linkedinUrl: linkedinUrl || null,
+      companyWebsite: companyWebsite || null,
       citations: citations.length > 0 ? citations : null,
     });
 

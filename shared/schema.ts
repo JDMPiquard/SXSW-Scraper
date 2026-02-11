@@ -68,6 +68,11 @@ export const speakerEnrichments = pgTable("speaker_enrichments", {
   entityId: integer("entity_id"),
   summary: text("summary"),
   companySummary: text("company_summary"),
+  personLocation: text("person_location"),
+  companyLocation: text("company_location"),
+  keyInterests: text("key_interests"),
+  linkedinUrl: text("linkedin_url"),
+  companyWebsite: text("company_website"),
   citations: text("citations").array(),
   enrichedAt: timestamp("enriched_at").defaultNow(),
 });

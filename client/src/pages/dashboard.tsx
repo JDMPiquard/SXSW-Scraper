@@ -30,6 +30,8 @@ import {
   ExternalLink,
   Sparkles,
   Building2,
+  Globe,
+  Linkedin,
 } from "lucide-react";
 import type { SxswEvent, ScrapeJob, SpeakerInfo, SpeakerEnrichment } from "@shared/schema";
 import { useState, useEffect, useRef, useCallback } from "react";
@@ -394,10 +396,66 @@ function SpeakerDialog({
                       <p className="text-sm leading-relaxed">{enrichment.summary}</p>
                     </div>
                   )}
+                  {(enrichment.personLocation || enrichment.keyInterests || enrichment.linkedinUrl) && (
+                    <div className="flex flex-wrap gap-x-4 gap-y-1.5">
+                      {enrichment.personLocation && (
+                        <span className="flex items-center gap-1 text-xs text-muted-foreground" data-testid="text-person-location">
+                          <MapPin className="w-3 h-3" />
+                          {enrichment.personLocation}
+                        </span>
+                      )}
+                      {enrichment.linkedinUrl && (
+                        <a
+                          href={enrichment.linkedinUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="flex items-center gap-1 text-xs text-primary hover:underline underline-offset-2"
+                          data-testid="link-linkedin"
+                        >
+                          <Linkedin className="w-3 h-3" />
+                          LinkedIn Profile
+                        </a>
+                      )}
+                    </div>
+                  )}
+                  {enrichment.keyInterests && (
+                    <div>
+                      <h5 className="text-xs font-medium text-muted-foreground uppercase tracking-wide mb-1">Key Interests</h5>
+                      <div className="flex flex-wrap gap-1.5">
+                        {enrichment.keyInterests.split(",").map((interest, i) => (
+                          <Badge key={i} variant="secondary" className="text-xs" data-testid={`badge-interest-${i}`}>
+                            {interest.trim()}
+                          </Badge>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                   {enrichment.companySummary && (
                     <div>
                       <h5 className="text-xs font-medium text-muted-foreground uppercase tracking-wide mb-1">Company</h5>
                       <p className="text-sm leading-relaxed">{enrichment.companySummary}</p>
+                      {(enrichment.companyLocation || enrichment.companyWebsite) && (
+                        <div className="flex flex-wrap gap-x-4 gap-y-1.5 mt-1.5">
+                          {enrichment.companyLocation && (
+                            <span className="flex items-center gap-1 text-xs text-muted-foreground" data-testid="text-company-location">
+                              <MapPin className="w-3 h-3" />
+                              {enrichment.companyLocation}
+                            </span>
+                          )}
+                          {enrichment.companyWebsite && (
+                            <a
+                              href={enrichment.companyWebsite}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="flex items-center gap-1 text-xs text-primary hover:underline underline-offset-2"
+                              data-testid="link-company-website"
+                            >
+                              <Globe className="w-3 h-3" />
+                              {enrichment.companyWebsite.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "")}
+                            </a>
+                          )}
+                        </div>
+                      )}
                     </div>
                   )}
                   {enrichment.citations && enrichment.citations.length > 0 && (
