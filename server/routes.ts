@@ -48,15 +48,16 @@ export async function registerRoutes(
     }
   });
 
-  app.post("/api/scrape/start", async (_req, res) => {
+  app.post("/api/scrape/start", async (req, res) => {
     try {
       if (await isScrapingActive()) {
         return res
           .status(409)
           .json({ message: "A scraping job is already running" });
       }
-      const jobId = await startScraping();
-      res.json({ jobId, message: "Scraping started" });
+      const sourceOnly = req.body?.source as "SXSW" | "EDU" | undefined;
+      const jobId = await startScraping(sourceOnly);
+      res.json({ jobId, message: `Scraping started${sourceOnly ? ` (${sourceOnly} only)` : ""}` });
     } catch (err: any) {
       res.status(500).json({ message: err.message });
     }

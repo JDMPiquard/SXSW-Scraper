@@ -336,7 +336,7 @@ export async function isScrapingActive(): Promise<boolean> {
   return job?.status === "running" || job?.status === "scraping_details";
 }
 
-export async function startScraping(): Promise<string> {
+export async function startScraping(sourceOnly?: "SXSW" | "EDU"): Promise<string> {
   if (await isScrapingActive()) {
     throw new Error("A scraping job is already running");
   }
@@ -352,7 +352,7 @@ export async function startScraping(): Promise<string> {
 
   activeScrapeJobId = job.id;
 
-  scrapeAllSources(job.id).catch((err) => {
+  scrapeAllSources(job.id, sourceOnly).catch((err) => {
     log(`Scraping failed: ${err.message}`, "scraper");
     storage.updateScrapeJob(job.id, {
       status: "failed",
@@ -484,7 +484,7 @@ async function scrapeSource(
   log(`[${src.label}] Source scraping complete.`, "scraper");
 }
 
-async function scrapeAllSources(jobId: string) {
+async function scrapeAllSources(jobId: string, sourceOnly?: "SXSW" | "EDU") {
   const runningTotals = {
     scraped: 0,
     errors: 0,
@@ -494,7 +494,19 @@ async function scrapeAllSources(jobId: string) {
 
   const existingEventIds = new Set<string>();
 
-  for (const src of SCRAPE_SOURCES) {
+  if (sourceOnly) {
+    const dbEventIds = await storage.getAllEventIds();
+    for (const id of dbEventIds) {
+      existingEventIds.add(id);
+    }
+    log(`Pre-loaded ${dbEventIds.length} existing event IDs from database for deduplication`, "scraper");
+  }
+
+  const sources = sourceOnly
+    ? SCRAPE_SOURCES.filter(s => s.source === sourceOnly)
+    : SCRAPE_SOURCES;
+
+  for (const src of sources) {
     try {
       await scrapeSource(src, jobId, existingEventIds, runningTotals);
     } catch (err: any) {

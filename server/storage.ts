@@ -46,6 +46,7 @@ export interface IStorage {
   markEventUploaded(id: string, r2Key: string): Promise<void>;
   getUnuploadedEvents(): Promise<SxswEvent[]>;
   getEventsByVenue(venueBuilding: string): Promise<SxswEvent[]>;
+  getAllEventIds(): Promise<string[]>;
 
   getEventsBySpeakerName(speakerName: string): Promise<SxswEvent[]>;
   getEventsByCompany(company: string): Promise<SxswEvent[]>;
@@ -237,6 +238,13 @@ export class DatabaseStorage implements IStorage {
       .from(sxswEvents)
       .where(eq(sxswEvents.venueBuilding, venueBuilding))
       .orderBy(sxswEvents.date, sxswEvents.startTime);
+  }
+
+  async getAllEventIds(): Promise<string[]> {
+    const results = await db
+      .select({ eventId: sxswEvents.eventId })
+      .from(sxswEvents);
+    return results.map(r => r.eventId);
   }
 
   async getEventsBySpeakerName(speakerName: string): Promise<SxswEvent[]> {
