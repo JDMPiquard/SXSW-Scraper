@@ -117,6 +117,42 @@ export async function registerRoutes(
     }
   });
 
+  app.get("/api/presenters", async (_req, res) => {
+    try {
+      const presenters = await storage.getAllPresenters();
+      res.json(presenters);
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  app.get("/api/companies", async (_req, res) => {
+    try {
+      const companies = await storage.getAllCompanies();
+      res.json(companies);
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  app.get("/api/tracks", async (_req, res) => {
+    try {
+      const tracks = await storage.getAllTracks();
+      res.json(tracks);
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  app.get("/api/event-types", async (_req, res) => {
+    try {
+      const types = await storage.getAllEventTypes();
+      res.json(types);
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
   app.get("/api/companies/search", async (req, res) => {
     try {
       const company = req.query.company as string;

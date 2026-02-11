@@ -36,7 +36,13 @@ export interface IStorage {
     uploadedEvents: number;
     uniqueTracks: number;
     uniqueTypes: number;
+    uniquePresenters: number;
+    uniqueCompanies: number;
   }>;
+  getAllPresenters(): Promise<{ name: string; title?: string; company?: string; imageUrl?: string; eventCount: number }[]>;
+  getAllCompanies(): Promise<{ company: string; speakerCount: number; eventCount: number }[]>;
+  getAllTracks(): Promise<{ track: string; eventCount: number }[]>;
+  getAllEventTypes(): Promise<{ eventType: string; eventCount: number }[]>;
   markEventUploaded(id: string, r2Key: string): Promise<void>;
   getUnuploadedEvents(): Promise<SxswEvent[]>;
   getEventsByVenue(venueBuilding: string): Promise<SxswEvent[]>;
@@ -142,12 +148,72 @@ export class DatabaseStorage implements IStorage {
       sql`SELECT count(DISTINCT event_type)::int as count FROM sxsw_events WHERE event_type IS NOT NULL`,
     );
 
+    const presentersResult = await db.execute(
+      sql`SELECT count(DISTINCT speaker->>'name')::int as count FROM sxsw_events, jsonb_array_elements(speakers::jsonb) AS speaker WHERE speakers IS NOT NULL`,
+    );
+    const companiesResult = await db.execute(
+      sql`SELECT count(DISTINCT speaker->>'company')::int as count FROM sxsw_events, jsonb_array_elements(speakers::jsonb) AS speaker WHERE speakers IS NOT NULL AND speaker->>'company' IS NOT NULL AND speaker->>'company' != ''`,
+    );
+
     return {
       totalEvents: totalResult[0]?.count || 0,
       uploadedEvents: uploadedResult[0]?.count || 0,
       uniqueTracks: Number((tracksResult as any).rows?.[0]?.count || 0),
       uniqueTypes: Number((typesResult as any).rows?.[0]?.count || 0),
+      uniquePresenters: Number((presentersResult as any).rows?.[0]?.count || 0),
+      uniqueCompanies: Number((companiesResult as any).rows?.[0]?.count || 0),
     };
+  }
+
+  async getAllPresenters(): Promise<{ name: string; title?: string; company?: string; imageUrl?: string; eventCount: number }[]> {
+    const result = await db.execute(
+      sql`SELECT 
+        speaker->>'name' as name,
+        (array_agg(speaker->>'title'))[1] as title,
+        (array_agg(speaker->>'company'))[1] as company,
+        (array_agg(speaker->>'imageUrl'))[1] as "imageUrl",
+        count(DISTINCT e.id)::int as "eventCount"
+      FROM sxsw_events e, jsonb_array_elements(e.speakers::jsonb) AS speaker
+      WHERE e.speakers IS NOT NULL AND speaker->>'name' IS NOT NULL
+      GROUP BY speaker->>'name'
+      ORDER BY speaker->>'name'`,
+    );
+    return (result as any).rows || [];
+  }
+
+  async getAllCompanies(): Promise<{ company: string; speakerCount: number; eventCount: number }[]> {
+    const result = await db.execute(
+      sql`SELECT 
+        speaker->>'company' as company,
+        count(DISTINCT speaker->>'name')::int as "speakerCount",
+        count(DISTINCT e.id)::int as "eventCount"
+      FROM sxsw_events e, jsonb_array_elements(e.speakers::jsonb) AS speaker
+      WHERE e.speakers IS NOT NULL AND speaker->>'company' IS NOT NULL AND speaker->>'company' != ''
+      GROUP BY speaker->>'company'
+      ORDER BY speaker->>'company'`,
+    );
+    return (result as any).rows || [];
+  }
+
+  async getAllTracks(): Promise<{ track: string; eventCount: number }[]> {
+    const result = await db.execute(
+      sql`SELECT unnest as track, count(*)::int as "eventCount"
+      FROM (SELECT unnest(tracks), id FROM sxsw_events WHERE tracks IS NOT NULL) t
+      GROUP BY unnest
+      ORDER BY unnest`,
+    );
+    return (result as any).rows || [];
+  }
+
+  async getAllEventTypes(): Promise<{ eventType: string; eventCount: number }[]> {
+    const result = await db.execute(
+      sql`SELECT event_type as "eventType", count(*)::int as "eventCount"
+      FROM sxsw_events
+      WHERE event_type IS NOT NULL
+      GROUP BY event_type
+      ORDER BY event_type`,
+    );
+    return (result as any).rows || [];
   }
 
   async markEventUploaded(id: string, r2Key: string): Promise<void> {

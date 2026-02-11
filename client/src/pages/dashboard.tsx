@@ -838,26 +838,259 @@ function StatCard({
   value,
   icon: Icon,
   accent,
+  onClick,
 }: {
   label: string;
   value: string | number;
   icon: typeof Database;
   accent?: string;
+  onClick?: () => void;
 }) {
   return (
-    <Card className="p-4">
+    <Card
+      className={`p-4 ${onClick ? "cursor-pointer hover-elevate" : ""}`}
+      onClick={onClick}
+      data-testid={`stat-card-${label.toLowerCase().replace(/\s+/g, "-")}`}
+    >
       <div className="flex items-center gap-3 flex-wrap">
         <div
           className={`flex items-center justify-center w-10 h-10 rounded-md ${accent || "bg-muted"}`}
         >
           <Icon className="w-5 h-5 text-primary-foreground" />
         </div>
-        <div className="min-w-0">
+        <div className="min-w-0 flex-1">
           <p className="text-sm text-muted-foreground">{label}</p>
           <p className="text-2xl font-semibold tabular-nums">{value}</p>
         </div>
+        {onClick && (
+          <ChevronRight className="w-4 h-4 text-muted-foreground" />
+        )}
       </div>
     </Card>
+  );
+}
+
+type BrowseType = "presenters" | "companies" | "tracks" | "eventTypes" | null;
+
+function BrowseDialog({
+  browseType,
+  open,
+  onOpenChange,
+  onSpeakerClick,
+  onCompanyClick,
+}: {
+  browseType: BrowseType;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onSpeakerClick: (name: string) => void;
+  onCompanyClick: (name: string) => void;
+}) {
+  const [search, setSearch] = useState("");
+
+  const presentersQuery = useQuery<{ name: string; title?: string; company?: string; imageUrl?: string; eventCount: number }[]>({
+    queryKey: ["/api/presenters"],
+    enabled: browseType === "presenters",
+  });
+
+  const companiesQuery = useQuery<{ company: string; speakerCount: number; eventCount: number }[]>({
+    queryKey: ["/api/companies"],
+    enabled: browseType === "companies",
+  });
+
+  const tracksQuery = useQuery<{ track: string; eventCount: number }[]>({
+    queryKey: ["/api/tracks"],
+    enabled: browseType === "tracks",
+  });
+
+  const eventTypesQuery = useQuery<{ eventType: string; eventCount: number }[]>({
+    queryKey: ["/api/event-types"],
+    enabled: browseType === "eventTypes",
+  });
+
+  const titles: Record<string, string> = {
+    presenters: "Presenters",
+    companies: "Companies",
+    tracks: "Tracks",
+    eventTypes: "Event Types",
+  };
+
+  const isLoading = browseType === "presenters" ? presentersQuery.isLoading
+    : browseType === "companies" ? companiesQuery.isLoading
+    : browseType === "tracks" ? tracksQuery.isLoading
+    : browseType === "eventTypes" ? eventTypesQuery.isLoading
+    : false;
+
+  const renderContent = () => {
+    if (isLoading) {
+      return (
+        <div className="flex items-center justify-center py-12">
+          <Loader2 className="w-6 h-6 animate-spin text-muted-foreground" />
+        </div>
+      );
+    }
+
+    const lowerSearch = search.toLowerCase();
+
+    if (browseType === "presenters") {
+      const items = (presentersQuery.data || []).filter(p =>
+        p.name.toLowerCase().includes(lowerSearch) ||
+        (p.company && p.company.toLowerCase().includes(lowerSearch)) ||
+        (p.title && p.title.toLowerCase().includes(lowerSearch))
+      );
+      return (
+        <div className="space-y-1">
+          {items.map((p) => (
+            <button
+              key={p.name}
+              onClick={() => { onOpenChange(false); onSpeakerClick(p.name); }}
+              className="w-full text-left px-3 py-2 rounded-md hover-elevate flex items-center gap-3"
+              data-testid={`browse-presenter-${p.name}`}
+            >
+              {p.imageUrl ? (
+                <img src={p.imageUrl} alt="" className="w-8 h-8 rounded-full object-cover flex-shrink-0" />
+              ) : (
+                <div className="w-8 h-8 rounded-full bg-muted flex items-center justify-center flex-shrink-0">
+                  <Users className="w-4 h-4 text-muted-foreground" />
+                </div>
+              )}
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-medium truncate">{p.name}</p>
+                {(p.title || p.company) && (
+                  <p className="text-xs text-muted-foreground truncate">
+                    {[p.title, p.company].filter(Boolean).join(" · ")}
+                  </p>
+                )}
+              </div>
+              <Badge variant="secondary" className="flex-shrink-0">
+                {p.eventCount} {p.eventCount === 1 ? "event" : "events"}
+              </Badge>
+            </button>
+          ))}
+          {items.length === 0 && (
+            <p className="text-sm text-muted-foreground text-center py-8">No presenters found</p>
+          )}
+        </div>
+      );
+    }
+
+    if (browseType === "companies") {
+      const items = (companiesQuery.data || []).filter(c =>
+        c.company.toLowerCase().includes(lowerSearch)
+      );
+      return (
+        <div className="space-y-1">
+          {items.map((c) => (
+            <button
+              key={c.company}
+              onClick={() => { onOpenChange(false); onCompanyClick(c.company); }}
+              className="w-full text-left px-3 py-2 rounded-md hover-elevate flex items-center gap-3"
+              data-testid={`browse-company-${c.company}`}
+            >
+              <div className="w-8 h-8 rounded-full bg-muted flex items-center justify-center flex-shrink-0">
+                <Building2 className="w-4 h-4 text-muted-foreground" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-medium truncate">{c.company}</p>
+                <p className="text-xs text-muted-foreground">
+                  {c.speakerCount} {c.speakerCount === 1 ? "person" : "people"}
+                </p>
+              </div>
+              <Badge variant="secondary" className="flex-shrink-0">
+                {c.eventCount} {c.eventCount === 1 ? "event" : "events"}
+              </Badge>
+            </button>
+          ))}
+          {items.length === 0 && (
+            <p className="text-sm text-muted-foreground text-center py-8">No companies found</p>
+          )}
+        </div>
+      );
+    }
+
+    if (browseType === "tracks") {
+      const items = (tracksQuery.data || []).filter(t =>
+        t.track.toLowerCase().includes(lowerSearch)
+      );
+      return (
+        <div className="space-y-1">
+          {items.map((t) => (
+            <div
+              key={t.track}
+              className="px-3 py-2 rounded-md flex items-center gap-3"
+            >
+              <div className="w-8 h-8 rounded-full bg-muted flex items-center justify-center flex-shrink-0">
+                <Tag className="w-4 h-4 text-muted-foreground" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-medium truncate">{t.track}</p>
+              </div>
+              <Badge variant="secondary" className="flex-shrink-0">
+                {t.eventCount} {t.eventCount === 1 ? "event" : "events"}
+              </Badge>
+            </div>
+          ))}
+          {items.length === 0 && (
+            <p className="text-sm text-muted-foreground text-center py-8">No tracks found</p>
+          )}
+        </div>
+      );
+    }
+
+    if (browseType === "eventTypes") {
+      const items = (eventTypesQuery.data || []).filter(t =>
+        t.eventType.toLowerCase().includes(lowerSearch)
+      );
+      return (
+        <div className="space-y-1">
+          {items.map((t) => (
+            <div
+              key={t.eventType}
+              className="px-3 py-2 rounded-md flex items-center gap-3"
+            >
+              <div className="w-8 h-8 rounded-full bg-muted flex items-center justify-center flex-shrink-0">
+                <Calendar className="w-4 h-4 text-muted-foreground" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-medium truncate">{t.eventType}</p>
+              </div>
+              <Badge variant="secondary" className="flex-shrink-0">
+                {t.eventCount} {t.eventCount === 1 ? "event" : "events"}
+              </Badge>
+            </div>
+          ))}
+          {items.length === 0 && (
+            <p className="text-sm text-muted-foreground text-center py-8">No event types found</p>
+          )}
+        </div>
+      );
+    }
+
+    return null;
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={(v) => { onOpenChange(v); if (!v) setSearch(""); }}>
+      <DialogContent className="max-w-lg max-h-[80vh] flex flex-col">
+        <DialogHeader>
+          <DialogTitle data-testid="browse-dialog-title">
+            {browseType ? titles[browseType] : "Browse"}
+          </DialogTitle>
+        </DialogHeader>
+        <div className="relative mb-2">
+          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+          <Input
+            placeholder={`Search ${browseType ? titles[browseType].toLowerCase() : ""}...`}
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            className="pl-9"
+            data-testid="browse-search-input"
+          />
+        </div>
+        <ScrollArea className="flex-1 -mx-2 px-2" style={{ maxHeight: "60vh" }}>
+          {renderContent()}
+        </ScrollArea>
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -1080,10 +1313,15 @@ export default function Dashboard() {
     uploadedEvents: number;
     uniqueTracks: number;
     uniqueTypes: number;
+    uniquePresenters: number;
+    uniqueCompanies: number;
   }>({
     queryKey: ["/api/stats"],
     refetchInterval: 5000,
   });
+
+  const [browseOpen, setBrowseOpen] = useState(false);
+  const [browseType, setBrowseType] = useState<BrowseType>(null);
 
   const jobQuery = useQuery<ScrapeJob | null>({
     queryKey: ["/api/scrape/status"],
@@ -1275,7 +1513,7 @@ export default function Dashboard() {
           </Card>
         )}
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
           <StatCard
             label="Total Events"
             value={stats?.totalEvents || 0}
@@ -1289,16 +1527,32 @@ export default function Dashboard() {
             accent="bg-chart-2"
           />
           <StatCard
-            label="Unique Tracks"
+            label="Presenters"
+            value={stats?.uniquePresenters || 0}
+            icon={Users}
+            accent="bg-chart-1"
+            onClick={() => { setBrowseType("presenters"); setBrowseOpen(true); }}
+          />
+          <StatCard
+            label="Companies"
+            value={stats?.uniqueCompanies || 0}
+            icon={Building2}
+            accent="bg-chart-5"
+            onClick={() => { setBrowseType("companies"); setBrowseOpen(true); }}
+          />
+          <StatCard
+            label="Tracks"
             value={stats?.uniqueTracks || 0}
             icon={Tag}
             accent="bg-chart-3"
+            onClick={() => { setBrowseType("tracks"); setBrowseOpen(true); }}
           />
           <StatCard
             label="Event Types"
             value={stats?.uniqueTypes || 0}
             icon={Calendar}
             accent="bg-chart-4"
+            onClick={() => { setBrowseType("eventTypes"); setBrowseOpen(true); }}
           />
         </div>
 
@@ -1482,6 +1736,22 @@ export default function Dashboard() {
           onSpeakerClick={handleCompanySpeakerClick}
         />
       )}
+
+      <BrowseDialog
+        browseType={browseType}
+        open={browseOpen}
+        onOpenChange={setBrowseOpen}
+        onSpeakerClick={(name) => {
+          setBrowseOpen(false);
+          setSelectedSpeaker(name);
+          setSpeakerOpen(true);
+        }}
+        onCompanyClick={(name) => {
+          setBrowseOpen(false);
+          setSelectedCompany(name);
+          setCompanyOpen(true);
+        }}
+      />
     </div>
   );
 }
