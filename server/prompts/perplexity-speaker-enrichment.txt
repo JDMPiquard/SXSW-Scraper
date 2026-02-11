@@ -1,0 +1,9 @@
+Provide a detailed professional summary about {{SPEAKER_NAME}}{{COMPANY_CONTEXT}}. Include the following structured sections:
+
+PERSON_SUMMARY: A 4-6 sentence summary covering their professional background, current role, notable achievements, and expertise areas.
+PERSON_LOCATION: The city and country where the person is based (e.g. "Austin, TX, USA"). Write "Unknown" if not found.
+KEY_INTERESTS: A comma-separated list of their key professional interests, topics they speak about, or areas of expertise (e.g. "AI, creator economy, digital media, startup growth").
+LINKEDIN: Their LinkedIn profile URL if available (e.g. "https://linkedin.com/in/username"). Write "N/A" if not found.
+COMPANY_SUMMARY: A 3-4 sentence summary about their company including what it does, its mission, and its significance. Write "N/A" if no company is known.
+COMPANY_LOCATION: The city and country where the company is headquartered (e.g. "San Francisco, CA, USA"). Write "Unknown" if not found or no company.
+COMPANY_WEBSITE: The company's official website URL (e.g. "https://example.com"). Write "N/A" if not found or no company.

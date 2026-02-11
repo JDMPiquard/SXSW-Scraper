@@ -1,8 +1,24 @@
 import { storage } from "./storage";
 import type { SpeakerEnrichment } from "@shared/schema";
 import { log } from "./index";
+import * as fs from "fs";
+import * as path from "path";
+import { fileURLToPath } from "url";
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
 
 const PERPLEXITY_API_URL = "https://api.perplexity.ai/chat/completions";
+
+const SPEAKER_ENRICHMENT_PROMPT = fs.readFileSync(
+  path.join(__dirname, "prompts", "perplexity-speaker-enrichment.txt"),
+  "utf-8",
+);
+
+const COMPANY_ENRICHMENT_PROMPT = fs.readFileSync(
+  path.join(__dirname, "prompts", "perplexity-company-enrichment.txt"),
+  "utf-8",
+);
 
 export function isPerplexityConfigured(): boolean {
   return !!process.env.PERPLEXITY_API_KEY;
@@ -22,14 +38,7 @@ export async function enrichCompany(
     throw new Error("PERPLEXITY_API_KEY is not configured");
   }
 
-  const prompt = `Provide detailed information about the company "${companyName}". Include the following structured sections:
-
-COMPANY_SUMMARY: A 4-6 sentence summary about the company including what it does, its mission, founding, and significance in its industry.
-COMPANY_LOCATION: The city and country where the company is headquartered (e.g. "San Francisco, CA, USA"). Write "Unknown" if not found.
-COMPANY_WEBSITE: The company's official website URL (e.g. "https://example.com"). Write "N/A" if not found.
-COMPANY_INDUSTRY: The primary industry or sector the company operates in (e.g. "Technology", "Media", "Healthcare"). Write "Unknown" if not found.
-COMPANY_SIZE: Approximate company size or employee count if known (e.g. "500+ employees", "Startup"). Write "Unknown" if not found.
-KEY_PRODUCTS: A comma-separated list of the company's key products, services, or notable projects. Write "N/A" if not found.`;
+  const prompt = COMPANY_ENRICHMENT_PROMPT.replace("{{COMPANY_NAME}}", companyName);
 
   try {
     const response = await fetch(PERPLEXITY_API_URL, {
@@ -128,15 +137,9 @@ export async function enrichSpeaker(
   }
 
   const companyContext = speakerCompany ? ` who works at ${speakerCompany}` : "";
-  const prompt = `Provide a detailed professional summary about ${speakerName}${companyContext}. Include the following structured sections:
-
-PERSON_SUMMARY: A 4-6 sentence summary covering their professional background, current role, notable achievements, and expertise areas.
-PERSON_LOCATION: The city and country where the person is based (e.g. "Austin, TX, USA"). Write "Unknown" if not found.
-KEY_INTERESTS: A comma-separated list of their key professional interests, topics they speak about, or areas of expertise (e.g. "AI, creator economy, digital media, startup growth").
-LINKEDIN: Their LinkedIn profile URL if available (e.g. "https://linkedin.com/in/username"). Write "N/A" if not found.
-COMPANY_SUMMARY: A 3-4 sentence summary about their company including what it does, its mission, and its significance. Write "N/A" if no company is known.
-COMPANY_LOCATION: The city and country where the company is headquartered (e.g. "San Francisco, CA, USA"). Write "Unknown" if not found or no company.
-COMPANY_WEBSITE: The company's official website URL (e.g. "https://example.com"). Write "N/A" if not found or no company.`;
+  const prompt = SPEAKER_ENRICHMENT_PROMPT
+    .replace("{{SPEAKER_NAME}}", speakerName)
+    .replace("{{COMPANY_CONTEXT}}", companyContext);
 
   try {
     const response = await fetch(PERPLEXITY_API_URL, {
