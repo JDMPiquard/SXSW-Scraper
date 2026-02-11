@@ -50,13 +50,17 @@ Requires: R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET_NAME
 - `POST /api/r2/upload-all` - Upload all un-uploaded events to R2
 - `GET /api/speakers/search?name=X&company=Y` - Search speaker with events and cached enrichment
 - `POST /api/speakers/enrich` - Trigger Perplexity enrichment for a speaker
+- `GET /api/companies/search?company=X` - Search company: returns speakers, events, and enrichment data
+- `POST /api/companies/enrich` - Trigger Perplexity enrichment for a company (summary, website, location, products)
 
 ### Frontend Features
 - Event list with search, filter by track/tag, and pagination
 - Event detail dialog with speakers, venue, schedule info
 - Clickable venue names open venue dialog with Leaflet/OpenStreetMap map, address, and chronological event list
 - Clickable speaker names open speaker dialog with bio, profile image, events list, and AI enrichment button
+- Clickable company names (in event and speaker dialogs) open company dialog with company details, people list, events list, and AI enrichment
 - AI enrichment shows: summary, location, key interests (as badges), LinkedIn link, company info with location and website, source citations
+- Company AI enrichment shows: company summary, location, website URL, industry, size, key products/services, and source citations
 
 ## Running
 `npm run dev` starts Express + Vite on port 5000

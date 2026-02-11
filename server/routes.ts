@@ -3,7 +3,7 @@ import { createServer, type Server } from "http";
 import { storage } from "./storage";
 import { startScraping, isScrapingActive } from "./scraper";
 import { uploadAllEventsToR2, isR2Configured } from "./r2";
-import { enrichSpeaker, isPerplexityConfigured } from "./perplexity";
+import { enrichSpeaker, enrichCompany, isPerplexityConfigured } from "./perplexity";
 
 export async function registerRoutes(
   httpServer: Server,
@@ -111,6 +111,45 @@ export async function registerRoutes(
         return res.status(400).json({ message: "Perplexity API key is not configured" });
       }
       const enrichment = await enrichSpeaker(name, company, entityId);
+      res.json(enrichment);
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  app.get("/api/companies/search", async (req, res) => {
+    try {
+      const company = req.query.company as string;
+      if (!company) {
+        return res.status(400).json({ message: "company query parameter required" });
+      }
+      const [speakers, events, enrichments] = await Promise.all([
+        storage.getSpeakersByCompany(company),
+        storage.getEventsByCompany(company),
+        storage.getCompanyEnrichments(company),
+      ]);
+      const bestEnrichment = enrichments.find(e => e.companySummary) || enrichments[0] || null;
+      res.json({
+        company,
+        speakers,
+        events,
+        enrichment: bestEnrichment,
+      });
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  app.post("/api/companies/enrich", async (req, res) => {
+    try {
+      const { company, speakerName } = req.body;
+      if (!company) {
+        return res.status(400).json({ message: "company is required" });
+      }
+      if (!isPerplexityConfigured()) {
+        return res.status(400).json({ message: "Perplexity API key is not configured" });
+      }
+      const enrichment = await enrichCompany(company, speakerName);
       res.json(enrichment);
     } catch (err: any) {
       res.status(500).json({ message: err.message });

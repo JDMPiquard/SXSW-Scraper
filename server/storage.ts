@@ -42,7 +42,10 @@ export interface IStorage {
   getEventsByVenue(venueBuilding: string): Promise<SxswEvent[]>;
 
   getEventsBySpeakerName(speakerName: string): Promise<SxswEvent[]>;
+  getEventsByCompany(company: string): Promise<SxswEvent[]>;
+  getSpeakersByCompany(company: string): Promise<{ name: string; title?: string; company?: string; imageUrl?: string; bio?: string; speakerType?: string; entityId?: number; profileUrl?: string }[]>;
   getSpeakerEnrichment(speakerName: string, speakerCompany?: string): Promise<SpeakerEnrichment | null>;
+  getCompanyEnrichments(company: string): Promise<SpeakerEnrichment[]>;
   saveSpeakerEnrichment(enrichment: InsertSpeakerEnrichment): Promise<SpeakerEnrichment>;
 
   createScrapeJob(job: InsertScrapeJob): Promise<ScrapeJob>;
@@ -181,6 +184,51 @@ export class DatabaseStorage implements IStorage {
       )
       .orderBy(sxswEvents.date, sxswEvents.startTime);
     return results;
+  }
+
+  async getEventsByCompany(company: string): Promise<SxswEvent[]> {
+    const results = await db
+      .select()
+      .from(sxswEvents)
+      .where(
+        sql`EXISTS (
+          SELECT 1 FROM jsonb_array_elements(${sxswEvents.speakers}) AS s
+          WHERE s->>'company' = ${company}
+        )`
+      )
+      .orderBy(sxswEvents.date, sxswEvents.startTime);
+    return results;
+  }
+
+  async getSpeakersByCompany(company: string): Promise<{ name: string; title?: string; company?: string; imageUrl?: string; bio?: string; speakerType?: string; entityId?: number; profileUrl?: string }[]> {
+    const events = await this.getEventsByCompany(company);
+    const speakerMap = new Map<string, { name: string; title?: string; company?: string; imageUrl?: string; bio?: string; speakerType?: string; entityId?: number; profileUrl?: string }>();
+    for (const event of events) {
+      if (event.speakers) {
+        for (const s of event.speakers) {
+          if (s.company === company && !speakerMap.has(s.name)) {
+            speakerMap.set(s.name, {
+              name: s.name,
+              title: s.title,
+              company: s.company,
+              imageUrl: s.imageUrl,
+              bio: s.bio,
+              speakerType: s.speakerType,
+              entityId: s.entityId,
+              profileUrl: s.profileUrl,
+            });
+          }
+        }
+      }
+    }
+    return Array.from(speakerMap.values());
+  }
+
+  async getCompanyEnrichments(company: string): Promise<SpeakerEnrichment[]> {
+    return db
+      .select()
+      .from(speakerEnrichments)
+      .where(eq(speakerEnrichments.speakerCompany, company));
   }
 
   async getSpeakerEnrichment(speakerName: string, speakerCompany?: string): Promise<SpeakerEnrichment | null> {
