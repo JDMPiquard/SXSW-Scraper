@@ -1132,6 +1132,11 @@ function EventDetailDialog({
 
         <div className="space-y-4 mt-2">
           <div className="flex items-center gap-2 flex-wrap">
+            {event.source === "UNOFFICIAL" && (
+              <Badge variant="outline" className="border-chart-3 text-chart-3">
+                Unofficial Event
+              </Badge>
+            )}
             {event.eventType && (
               <Badge variant="secondary">{event.eventType}</Badge>
             )}
@@ -1142,6 +1147,19 @@ function EventDetailDialog({
               </Badge>
             )}
           </div>
+
+          {event.source === "UNOFFICIAL" && event.eventUrl && (
+            <Button asChild data-testid="link-rsvp">
+              <a
+                href={event.eventUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                <ExternalLink className="w-4 h-4" />
+                RSVP for this event
+              </a>
+            </Button>
+          )}
 
           {(event.date || event.startTime) && (
             <div className="flex items-center gap-2 text-sm text-muted-foreground">
@@ -1283,9 +1301,18 @@ function EventDetailDialog({
                 className="text-sm text-primary underline-offset-2 hover:underline inline-flex items-center gap-1"
                 data-testid="link-event-sxsw"
               >
-                View on SXSW
+                {event.source === "UNOFFICIAL" ? "View RSVP page" : "View on SXSW"}
                 <ChevronRight className="w-3 h-3" />
               </a>
+            </>
+          )}
+
+          {event.source === "UNOFFICIAL" && event.presentedBy && (
+            <>
+              <Separator />
+              <p className="text-xs text-muted-foreground">
+                Source: rsvpatx.com
+              </p>
             </>
           )}
         </div>
@@ -1299,6 +1326,7 @@ export default function Dashboard() {
   const [searchQuery, setSearchQuery] = useState("");
   const [filterTrack, setFilterTrack] = useState<string | null>(null);
   const [filterType, setFilterType] = useState<string | null>(null);
+  const [filterSource, setFilterSource] = useState<string | null>(null);
   const [selectedEvent, setSelectedEvent] = useState<SxswEvent | null>(null);
   const [detailOpen, setDetailOpen] = useState(false);
   const [venueOpen, setVenueOpen] = useState(false);
@@ -1349,6 +1377,17 @@ export default function Dashboard() {
     },
   });
 
+  const unofficialScrapeMutation = useMutation({
+    mutationFn: () => apiRequest("POST", "/api/scrape/start", { source: "UNOFFICIAL" }),
+    onSuccess: () => {
+      toast({ title: "Unofficial scraping started", description: "Fetching unofficial SXSW events from rsvpatx.com..." });
+      queryClient.invalidateQueries({ queryKey: ["/api/scrape/status"] });
+    },
+    onError: (err: Error) => {
+      toast({ title: "Error", description: err.message, variant: "destructive" });
+    },
+  });
+
   const uploadMutation = useMutation({
     mutationFn: () => apiRequest("POST", "/api/r2/upload-all"),
     onSuccess: () => {
@@ -1371,9 +1410,11 @@ export default function Dashboard() {
   const events = eventsQuery.data || [];
   const stats = statsQuery.data;
   const job = jobQuery.data;
-  const isRunning = job?.status === "running" || job?.status === "scraping_details";
+  const isRunning = job?.status === "running" || job?.status === "scraping_details" || job?.status === "running_unofficial";
 
   const filteredEvents = events.filter((e) => {
+    if (filterSource === "official" && e.source === "UNOFFICIAL") return false;
+    if (filterSource === "unofficial" && e.source !== "UNOFFICIAL") return false;
     if (filterTrack && !e.tracks?.includes(filterTrack)) return false;
     if (filterType && e.eventType !== filterType) return false;
     if (!searchQuery) return true;
@@ -1462,12 +1503,25 @@ export default function Dashboard() {
                 disabled={isRunning || scrapeMutation.isPending}
                 data-testid="button-start-scrape"
               >
-                {isRunning ? (
+                {isRunning && job?.status !== "running_unofficial" ? (
                   <Loader2 className="w-4 h-4 mr-2 animate-spin" />
                 ) : (
                   <Play className="w-4 h-4 mr-2" />
                 )}
-                {isRunning ? "Scraping..." : "Start Scrape"}
+                Official Scrape
+              </Button>
+              <Button
+                variant="outline"
+                onClick={() => unofficialScrapeMutation.mutate()}
+                disabled={isRunning || unofficialScrapeMutation.isPending}
+                data-testid="button-start-unofficial-scrape"
+              >
+                {job?.status === "running_unofficial" ? (
+                  <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                ) : (
+                  <Globe className="w-4 h-4 mr-2" />
+                )}
+                Unofficial Scrape
               </Button>
               <Button
                 variant="outline"
@@ -1494,7 +1548,9 @@ export default function Dashboard() {
               <div className="flex items-center gap-2">
                 <Loader2 className="w-4 h-4 animate-spin text-primary" />
                 <span className="text-sm font-medium">
-                  {job.status === "scraping_details"
+                  {job.status === "running_unofficial"
+                    ? "Scraping unofficial events from rsvpatx.com..."
+                    : job.status === "scraping_details"
                     ? "Scraping event details..."
                     : "Discovering events..."}
                 </span>
@@ -1577,6 +1633,32 @@ export default function Dashboard() {
                   ({filteredEvents.length})
                 </span>
               </h2>
+              <div className="flex items-center gap-1">
+                <Button
+                  size="sm"
+                  variant={filterSource === null ? "default" : "outline"}
+                  onClick={() => setFilterSource(null)}
+                  data-testid="button-filter-all"
+                >
+                  All
+                </Button>
+                <Button
+                  size="sm"
+                  variant={filterSource === "official" ? "default" : "outline"}
+                  onClick={() => setFilterSource("official")}
+                  data-testid="button-filter-official"
+                >
+                  Official
+                </Button>
+                <Button
+                  size="sm"
+                  variant={filterSource === "unofficial" ? "default" : "outline"}
+                  onClick={() => setFilterSource("unofficial")}
+                  data-testid="button-filter-unofficial"
+                >
+                  Unofficial
+                </Button>
+              </div>
               {filterTrack && (
                 <Badge variant="default" className="gap-1" data-testid="badge-filter-track">
                   <Tag className="w-3 h-3" />
@@ -1663,6 +1745,11 @@ export default function Dashboard() {
                             <h3 className="text-sm font-medium leading-snug truncate max-w-md">
                               {event.title}
                             </h3>
+                            {event.source === "UNOFFICIAL" && (
+                              <Badge variant="outline" className="text-xs shrink-0 border-chart-3 text-chart-3">
+                                Unofficial
+                              </Badge>
+                            )}
                             {event.eventType && (
                               <Badge variant="secondary" className="text-xs shrink-0">
                                 {event.eventType}

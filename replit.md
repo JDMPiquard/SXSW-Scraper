@@ -17,11 +17,12 @@ The SXSW schedule sites are SPAs (Single Page Applications). We discovered hidde
 2. **Event Details API**: `GET /api/web/{year}/events/{eventId}` - returns rich JSON for individual events
 Currently targeting SXSW 2026.
 
-**Two sources are scraped:**
+**Three sources are scraped:**
 - **SXSW** (`schedule.sxsw.com`) - Main SXSW schedule. Events tagged with source="SXSW".
 - **SXSW EDU** (`schedule.sxswedu.com`) - EDU events. Events tagged with source="EDU" and have "EDU" in their tags array.
+- **Unofficial** (`rsvpatx.com/rsvp-list`) - Unofficial/satellite SXSW events. Events tagged with source="UNOFFICIAL". Scraped via `server/unofficial-scraper.ts`.
 
-The scraper:
+**Official scraper** (`server/scraper.ts`):
 1. Fetches CSRF token from each source's HTML page
 2. Posts to search API to get all event IDs at once
 3. Fetches each event's full details in batches of 10 with 300ms delay
@@ -30,8 +31,18 @@ The scraper:
 6. SXSW is scraped first; EDU events with the same eventId as an existing SXSW event are skipped to prevent duplicates
 7. Triggering a scrape runs both sources sequentially in a single job
 
+**Unofficial scraper** (`server/unofficial-scraper.ts`):
+1. Fetches the rsvpatx.com/rsvp-list page and parses event listings (bullet-pointed entries with RSVP links)
+2. Follows each RSVP link to extract details from Eventbrite, Luma, Splashthat, and other platforms
+3. Uses JSON-LD structured data, Open Graph meta tags, and DOM scraping as fallbacks
+4. Detects multi-event pages (e.g., "Fast Company House" with multiple sub-events) via schedule/agenda sections and JSON-LD ItemList
+5. Classifies events into types (Networking/Happy Hour, Panel/Discussion, Party, Workshop, etc.)
+6. Converts scraped data into InsertSxswEvent format with source="UNOFFICIAL"
+7. Preserves RSVP URLs in eventUrl field for easy user access
+8. Batches requests (5 at a time) with 1.5s delay between batches
+
 ### Database Schema
-- `sxsw_events` - Main events table with title, description, speakers (JSONB with name/title/company/bio/entityId/speakerType), tags, tracks, venue, dates, source (SXSW or EDU), R2 upload status
+- `sxsw_events` - Main events table with title, description, speakers (JSONB with name/title/company/bio/entityId/speakerType), tags, tracks, venue, dates, source (SXSW, EDU, or UNOFFICIAL), R2 upload status
 - `scrape_jobs` - Tracks scraping progress (status, counts, errors)
 - `speaker_enrichments` - Caches Perplexity AI enrichment data per speaker (summary, companySummary, personLocation, companyLocation, keyInterests, linkedinUrl, companyWebsite, citations)
 - `users` - Default user table (unused)
@@ -51,7 +62,7 @@ Requires: R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET_NAME
 - `GET /api/events/:id` - Get single event
 - `GET /api/stats` - Get aggregate statistics
 - `GET /api/scrape/status` - Get latest scrape job status
-- `POST /api/scrape/start` - Start scraping
+- `POST /api/scrape/start` - Start scraping (body: `{ source: "SXSW" | "EDU" | "UNOFFICIAL" }` optional)
 - `GET /api/r2/status` - Check R2 configuration
 - `POST /api/r2/upload-all` - Upload all un-uploaded events to R2
 - `GET /api/speakers/search?name=X&company=Y` - Search speaker with events and cached enrichment
@@ -60,8 +71,11 @@ Requires: R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET_NAME
 - `POST /api/companies/enrich` - Trigger Perplexity enrichment for a company (summary, website, location, products)
 
 ### Frontend Features
-- Event list with search, filter by track/tag, and pagination
+- Event list with search, filter by track/tag/source, and pagination
+- Source filter buttons (All / Official / Unofficial) to toggle between event sources
 - Event detail dialog with speakers, venue, schedule info
+- Unofficial events show prominent RSVP button linking to the external RSVP page
+- Unofficial events display "Unofficial" badge on event cards and detail view
 - Clickable venue names open venue dialog with Leaflet/OpenStreetMap map, address, and chronological event list
 - Clickable speaker names open speaker dialog with bio, profile image, events list, and AI enrichment button
 - Clickable company names (in event and speaker dialogs) open company dialog with company details, people list, events list, and AI enrichment

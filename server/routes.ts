@@ -2,6 +2,7 @@ import type { Express } from "express";
 import { createServer, type Server } from "http";
 import { storage } from "./storage";
 import { startScraping, isScrapingActive } from "./scraper";
+import { startUnofficialScraping, isUnofficialScrapingActive } from "./unofficial-scraper";
 import { uploadAllEventsToR2, isR2Configured } from "./r2";
 import { enrichSpeaker, enrichCompany, isPerplexityConfigured } from "./perplexity";
 
@@ -50,12 +51,34 @@ export async function registerRoutes(
 
   app.post("/api/scrape/start", async (req, res) => {
     try {
+      const sourceOnly = req.body?.source as "SXSW" | "EDU" | "UNOFFICIAL" | undefined;
+
+      if (sourceOnly === "UNOFFICIAL") {
+        if (await isUnofficialScrapingActive()) {
+          return res
+            .status(409)
+            .json({ message: "An unofficial scraping job is already running" });
+        }
+        if (await isScrapingActive()) {
+          return res
+            .status(409)
+            .json({ message: "An official scraping job is already running. Please wait for it to finish." });
+        }
+        const jobId = await startUnofficialScraping();
+        res.json({ jobId, message: "Unofficial event scraping started" });
+        return;
+      }
+
       if (await isScrapingActive()) {
         return res
           .status(409)
           .json({ message: "A scraping job is already running" });
       }
-      const sourceOnly = req.body?.source as "SXSW" | "EDU" | undefined;
+      if (await isUnofficialScrapingActive()) {
+        return res
+          .status(409)
+          .json({ message: "An unofficial scraping job is already running. Please wait for it to finish." });
+      }
       const jobId = await startScraping(sourceOnly);
       res.json({ jobId, message: `Scraping started${sourceOnly ? ` (${sourceOnly} only)` : ""}` });
     } catch (err: any) {
