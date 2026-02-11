@@ -40,6 +40,7 @@ export const sxswEvents = pgTable("sxsw_events", {
   presentedBy: text("presented_by"),
   r2Uploaded: boolean("r2_uploaded").default(false),
   r2Key: text("r2_key"),
+  source: text("source").default("SXSW"),
   scrapedAt: timestamp("scraped_at").defaultNow(),
 });
 

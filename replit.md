@@ -12,20 +12,26 @@ A full-stack application that scrapes all events from the official SXSW 2026 sch
 ## Key Technical Details
 
 ### Scraping Strategy
-The SXSW schedule site is a SPA (Single Page Application). We discovered hidden internal APIs:
+The SXSW schedule sites are SPAs (Single Page Applications). We discovered hidden internal APIs:
 1. **Search API**: `POST /{year}/search` with CSRF token - returns all event IDs
 2. **Event Details API**: `GET /api/web/{year}/events/{eventId}` - returns rich JSON for individual events
 Currently targeting SXSW 2026.
 
+**Two sources are scraped:**
+- **SXSW** (`schedule.sxsw.com`) - Main SXSW schedule. Events tagged with source="SXSW".
+- **SXSW EDU** (`schedule.sxswedu.com`) - EDU events. Events tagged with source="EDU" and have "EDU" in their tags array.
+
 The scraper:
-1. Fetches CSRF token from the HTML page
+1. Fetches CSRF token from each source's HTML page
 2. Posts to search API to get all event IDs at once
 3. Fetches each event's full details in batches of 10 with 300ms delay
 4. Upserts events into PostgreSQL with deduplication
 5. Captures speaker bio, entityId, and speakerType from API contributors
+6. SXSW is scraped first; EDU events with the same eventId as an existing SXSW event are skipped to prevent duplicates
+7. Triggering a scrape runs both sources sequentially in a single job
 
 ### Database Schema
-- `sxsw_events` - Main events table with title, description, speakers (JSONB with name/title/company/bio/entityId/speakerType), tags, tracks, venue, dates, R2 upload status
+- `sxsw_events` - Main events table with title, description, speakers (JSONB with name/title/company/bio/entityId/speakerType), tags, tracks, venue, dates, source (SXSW or EDU), R2 upload status
 - `scrape_jobs` - Tracks scraping progress (status, counts, errors)
 - `speaker_enrichments` - Caches Perplexity AI enrichment data per speaker (summary, companySummary, personLocation, companyLocation, keyInterests, linkedinUrl, companyWebsite, citations)
 - `users` - Default user table (unused)

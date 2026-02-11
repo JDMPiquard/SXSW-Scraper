@@ -126,6 +126,7 @@ export class DatabaseStorage implements IStorage {
           speakers: event.speakers,
           imageUrl: event.imageUrl,
           presentedBy: event.presentedBy,
+          source: event.source,
         },
       })
       .returning();

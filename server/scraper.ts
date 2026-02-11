@@ -3,20 +3,32 @@ import type { InsertSxswEvent, SpeakerInfo } from "@shared/schema";
 import { log } from "./index";
 import { randomUUID } from "crypto";
 
-const BASE_URL = "https://schedule.sxsw.com";
+const SXSW_BASE_URL = "https://schedule.sxsw.com";
+const EDU_BASE_URL = "https://schedule.sxswedu.com";
 const YEAR = "2026";
 const DELAY_MS = 300;
 const BATCH_SIZE = 10;
+
+interface ScrapeSource {
+  baseUrl: string;
+  source: "SXSW" | "EDU";
+  label: string;
+}
+
+const SCRAPE_SOURCES: ScrapeSource[] = [
+  { baseUrl: SXSW_BASE_URL, source: "SXSW", label: "SXSW" },
+  { baseUrl: EDU_BASE_URL, source: "EDU", label: "SXSW EDU" },
+];
 
 function delay(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-async function getCsrfTokenAndCookies(): Promise<{
+async function getCsrfTokenAndCookies(baseUrl: string): Promise<{
   csrfToken: string;
   cookies: string;
 }> {
-  const res = await fetch(`${BASE_URL}/${YEAR}/search/event`, {
+  const res = await fetch(`${baseUrl}/${YEAR}/search/event`, {
     headers: {
       "User-Agent":
         "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
@@ -62,10 +74,11 @@ interface SearchHit {
 }
 
 async function fetchAllEventIds(
+  baseUrl: string,
   csrfToken: string,
   cookies: string,
 ): Promise<SearchHit[]> {
-  const res = await fetch(`${BASE_URL}/${YEAR}/search`, {
+  const res = await fetch(`${baseUrl}/${YEAR}/search`, {
     method: "POST",
     headers: {
       "User-Agent":
@@ -149,11 +162,12 @@ interface EventApiResponse {
 }
 
 async function fetchEventDetails(
+  baseUrl: string,
   eventId: string,
 ): Promise<EventApiResponse | null> {
   try {
     const res = await fetch(
-      `${BASE_URL}/api/web/${YEAR}/events/${eventId}`,
+      `${baseUrl}/api/web/${YEAR}/events/${eventId}`,
       {
         headers: {
           "User-Agent":
@@ -205,7 +219,9 @@ function formatDate(dateStr?: string): string | undefined {
 
 function apiResponseToEvent(
   api: EventApiResponse,
-  searchHit?: SearchHit,
+  searchHit: SearchHit | undefined,
+  baseUrl: string,
+  source: "SXSW" | "EDU",
 ): InsertSxswEvent {
   const speakers: SpeakerInfo[] = (api.contributors || []).map((c) => ({
     name: c.name,
@@ -213,7 +229,7 @@ function apiResponseToEvent(
     company: c.company || undefined,
     imageUrl: c.image?.url || undefined,
     profileUrl: c.entity_id
-      ? `${BASE_URL}/${YEAR}/contributors/${c.entity_id}`
+      ? `${baseUrl}/${YEAR}/contributors/${c.entity_id}`
       : undefined,
     entityId: c.entity_id || undefined,
     bio: c.details || undefined,
@@ -221,6 +237,9 @@ function apiResponseToEvent(
   }));
 
   const tags: string[] = [];
+  if (source === "EDU") {
+    tags.push("EDU");
+  }
   if (api.tags) {
     api.tags.forEach((t) => {
       if (typeof t === "string") tags.push(t);
@@ -266,7 +285,7 @@ function apiResponseToEvent(
 
   let venueUrl: string | undefined;
   if (api.venue?.id) {
-    venueUrl = `${BASE_URL}/${YEAR}/venues/${api.venue.id}`;
+    venueUrl = `${baseUrl}/${YEAR}/venues/${api.venue.id}`;
   }
 
   const eventType =
@@ -297,7 +316,7 @@ function apiResponseToEvent(
     venueLon,
     venueUrl,
     eventType: eventType || undefined,
-    eventUrl: `${BASE_URL}/${YEAR}/events/${api.event_id || api.id}`,
+    eventUrl: `${baseUrl}/${YEAR}/events/${api.event_id || api.id}`,
     tags: tags.length > 0 ? [...new Set(tags)] : undefined,
     tracks: tracks.length > 0 ? [...new Set(tracks)] : undefined,
     speakers: speakers.length > 0 ? speakers : undefined,
@@ -305,6 +324,7 @@ function apiResponseToEvent(
     presentedBy: api.presented_by || searchHit?._source?.presented_by || undefined,
     r2Uploaded: false,
     r2Key: undefined,
+    source,
   };
 }
 
@@ -332,7 +352,7 @@ export async function startScraping(): Promise<string> {
 
   activeScrapeJobId = job.id;
 
-  scrapeAll(job.id).catch((err) => {
+  scrapeAllSources(job.id).catch((err) => {
     log(`Scraping failed: ${err.message}`, "scraper");
     storage.updateScrapeJob(job.id, {
       status: "failed",
@@ -345,44 +365,63 @@ export async function startScraping(): Promise<string> {
   return job.id;
 }
 
-async function scrapeAll(jobId: string) {
-  log("Starting SXSW event scraping via API...", "scraper");
+async function scrapeSource(
+  src: ScrapeSource,
+  jobId: string,
+  existingEventIds: Set<string>,
+  runningTotals: { scraped: number; errors: number; totalEvents: number; errorMessages: string[] },
+) {
+  log(`Starting ${src.label} event scraping via API...`, "scraper");
 
-  let errors = 0;
-  const errorMessages: string[] = [];
+  log(`[${src.label}] Getting CSRF token...`, "scraper");
+  const { csrfToken, cookies } = await getCsrfTokenAndCookies(src.baseUrl);
+  log(`[${src.label}] Got CSRF token, fetching event listing...`, "scraper");
 
-  log("Getting CSRF token...", "scraper");
-  const { csrfToken, cookies } = await getCsrfTokenAndCookies();
-  log("Got CSRF token, fetching event listing...", "scraper");
-
-  const hits = await fetchAllEventIds(csrfToken, cookies);
-  log(`Found ${hits.length} events in search results`, "scraper");
-
-  await storage.updateScrapeJob(jobId, {
-    status: "scraping_details",
-    totalEvents: hits.length,
-  });
+  const hits = await fetchAllEventIds(src.baseUrl, csrfToken, cookies);
+  log(`[${src.label}] Found ${hits.length} events in search results`, "scraper");
 
   const hitMap = new Map<string, SearchHit>();
   for (const hit of hits) {
     hitMap.set(hit._id, hit);
   }
 
-  let scraped = 0;
   const eventIds = hits.map((h) => h._id);
+  let skipped = 0;
+  const newEventIds = eventIds.filter((id) => {
+    if (existingEventIds.has(id)) {
+      skipped++;
+      return false;
+    }
+    return true;
+  });
 
-  for (let i = 0; i < eventIds.length; i += BATCH_SIZE) {
-    const batch = eventIds.slice(i, i + BATCH_SIZE);
+  if (skipped > 0) {
+    log(`[${src.label}] Skipping ${skipped} events already scraped from another source`, "scraper");
+  }
+
+  runningTotals.totalEvents += newEventIds.length;
+  await storage.updateScrapeJob(jobId, {
+    status: "scraping_details",
+    totalEvents: runningTotals.totalEvents,
+  });
+
+  for (let i = 0; i < newEventIds.length; i += BATCH_SIZE) {
+    const batch = newEventIds.slice(i, i + BATCH_SIZE);
     const promises = batch.map(async (eventId) => {
       try {
-        const details = await fetchEventDetails(eventId);
+        const details = await fetchEventDetails(src.baseUrl, eventId);
         if (details) {
-          const event = apiResponseToEvent(details, hitMap.get(eventId));
+          const event = apiResponseToEvent(details, hitMap.get(eventId), src.baseUrl, src.source);
           await storage.upsertEvent(event);
+          existingEventIds.add(eventId);
           return { success: true };
         } else {
           const searchHit = hitMap.get(eventId);
           if (searchHit) {
+            const fallbackTags: string[] = [];
+            if (src.source === "EDU") fallbackTags.push("EDU");
+            if (searchHit._source.credential_types) fallbackTags.push(...searchHit._source.credential_types);
+
             const fallback: InsertSxswEvent = {
               id: randomUUID(),
               eventId,
@@ -393,19 +432,21 @@ async function scrapeAll(jobId: string) {
               endTime: formatTime(searchHit._source.end_time),
               venue: searchHit._source.venue?.name || searchHit._source.venue?.root || undefined,
               venueUrl: searchHit._source.venue?.id
-                ? `${BASE_URL}/${YEAR}/venues/${searchHit._source.venue.id}`
+                ? `${src.baseUrl}/${YEAR}/venues/${searchHit._source.venue.id}`
                 : undefined,
               eventType: searchHit._source.event_type || searchHit._source.format || undefined,
-              eventUrl: `${BASE_URL}/${YEAR}/events/${eventId}`,
-              tags: searchHit._source.credential_types || undefined,
+              eventUrl: `${src.baseUrl}/${YEAR}/events/${eventId}`,
+              tags: fallbackTags.length > 0 ? fallbackTags : undefined,
               tracks: undefined,
               speakers: undefined,
               imageUrl: searchHit._source.thumbnail_url || undefined,
               presentedBy: searchHit._source.presented_by || undefined,
               r2Uploaded: false,
               r2Key: undefined,
+              source: src.source,
             };
             await storage.upsertEvent(fallback);
+            existingEventIds.add(eventId);
             return { success: true };
           }
           return { success: false, error: `No data for ${eventId}` };
@@ -418,21 +459,21 @@ async function scrapeAll(jobId: string) {
     const results = await Promise.all(promises);
     for (const r of results) {
       if (r.success) {
-        scraped++;
+        runningTotals.scraped++;
       } else {
-        errors++;
-        if (r.error) errorMessages.push(r.error);
+        runningTotals.errors++;
+        if (r.error) runningTotals.errorMessages.push(r.error);
       }
     }
 
-    if ((i + BATCH_SIZE) % 50 === 0 || i + BATCH_SIZE >= eventIds.length) {
+    if ((i + BATCH_SIZE) % 50 === 0 || i + BATCH_SIZE >= newEventIds.length) {
       await storage.updateScrapeJob(jobId, {
-        scrapedEvents: scraped,
-        errors,
-        errorMessages: errorMessages.slice(-100),
+        scrapedEvents: runningTotals.scraped,
+        errors: runningTotals.errors,
+        errorMessages: runningTotals.errorMessages.slice(-100),
       });
       log(
-        `Progress: ${scraped}/${eventIds.length} scraped, ${errors} errors`,
+        `[${src.label}] Progress: ${runningTotals.scraped}/${runningTotals.totalEvents} scraped, ${runningTotals.errors} errors`,
         "scraper",
       );
     }
@@ -440,17 +481,40 @@ async function scrapeAll(jobId: string) {
     await delay(DELAY_MS);
   }
 
+  log(`[${src.label}] Source scraping complete.`, "scraper");
+}
+
+async function scrapeAllSources(jobId: string) {
+  const runningTotals = {
+    scraped: 0,
+    errors: 0,
+    totalEvents: 0,
+    errorMessages: [] as string[],
+  };
+
+  const existingEventIds = new Set<string>();
+
+  for (const src of SCRAPE_SOURCES) {
+    try {
+      await scrapeSource(src, jobId, existingEventIds, runningTotals);
+    } catch (err: any) {
+      log(`[${src.label}] Source failed: ${err.message}`, "scraper");
+      runningTotals.errors++;
+      runningTotals.errorMessages.push(`${src.label}: ${err.message}`);
+    }
+  }
+
   await storage.updateScrapeJob(jobId, {
     status: "completed",
-    scrapedEvents: scraped,
-    errors,
-    errorMessages: errorMessages.slice(-100),
+    scrapedEvents: runningTotals.scraped,
+    errors: runningTotals.errors,
+    errorMessages: runningTotals.errorMessages.slice(-100),
     completedAt: new Date(),
   });
 
   activeScrapeJobId = null;
   log(
-    `Scraping complete. ${scraped} events scraped, ${errors} errors.`,
+    `Scraping complete (all sources). ${runningTotals.scraped} events scraped, ${runningTotals.errors} errors.`,
     "scraper",
   );
 }
