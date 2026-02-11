@@ -789,7 +789,7 @@ export async function isUnofficialScrapingActive(): Promise<boolean> {
   return job?.status === "running_unofficial";
 }
 
-export async function startUnofficialScraping(): Promise<string> {
+export async function startUnofficialScraping(limit?: number): Promise<string> {
   if (await isUnofficialScrapingActive()) {
     throw new Error("An unofficial scraping job is already running");
   }
@@ -805,7 +805,7 @@ export async function startUnofficialScraping(): Promise<string> {
 
   activeUnofficialJobId = job.id;
 
-  scrapeUnofficialEvents(job.id).catch((err) => {
+  scrapeUnofficialEvents(job.id, limit).catch((err) => {
     log(`Unofficial scraping failed: ${err.message}`, "unofficial");
     storage.updateScrapeJob(job.id, {
       status: "failed",
@@ -818,7 +818,7 @@ export async function startUnofficialScraping(): Promise<string> {
   return job.id;
 }
 
-async function scrapeUnofficialEvents(jobId: string) {
+async function scrapeUnofficialEvents(jobId: string, limit?: number) {
   const runningTotals = {
     scraped: 0,
     errors: 0,
@@ -828,8 +828,13 @@ async function scrapeUnofficialEvents(jobId: string) {
 
   log("Starting unofficial SXSW event scraping from rsvpatx.com...", "unofficial");
 
-  const listings = await getEventListings();
+  let listings = await getEventListings();
   log(`Found ${listings.length} events on the listing page.`, "unofficial");
+
+  if (limit && limit > 0) {
+    listings = listings.slice(0, limit);
+    log(`Limiting to first ${limit} listings for this run.`, "unofficial");
+  }
 
   if (!listings.length) {
     await storage.updateScrapeJob(jobId, {

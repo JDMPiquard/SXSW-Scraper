@@ -64,8 +64,9 @@ export async function registerRoutes(
             .status(409)
             .json({ message: "An official scraping job is already running. Please wait for it to finish." });
         }
-        const jobId = await startUnofficialScraping();
-        res.json({ jobId, message: "Unofficial event scraping started" });
+        const limit = req.body?.limit ? parseInt(req.body.limit, 10) : undefined;
+        const jobId = await startUnofficialScraping(limit);
+        res.json({ jobId, message: `Unofficial event scraping started${limit ? ` (limit: ${limit})` : ""}` });
         return;
       }
 
