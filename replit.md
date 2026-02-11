@@ -1,13 +1,13 @@
 # SXSW Event Scraper
 
 ## Overview
-A full-stack application that scrapes all events from the official SXSW 2025 schedule (schedule.sxsw.com), stores them in PostgreSQL, and uploads individual event JSON files to Cloudflare R2 for AI search.
+A full-stack application that scrapes all events from the official SXSW 2026 schedule (schedule.sxsw.com), stores them in PostgreSQL, and uploads individual event JSON files to Cloudflare R2 for AI search. Features interactive venue maps and AI-powered speaker enrichment via Perplexity API.
 
 ## Architecture
 - **Frontend**: React + Vite + TanStack Query dashboard at port 5000
 - **Backend**: Express.js API server
 - **Database**: PostgreSQL (Neon-backed via Replit)
-- **External**: Cloudflare R2 (S3-compatible) for event file storage
+- **External**: Cloudflare R2 (S3-compatible) for event file storage, Perplexity API for speaker enrichment
 
 ## Key Technical Details
 
@@ -22,24 +22,41 @@ The scraper:
 2. Posts to search API to get all event IDs at once
 3. Fetches each event's full details in batches of 10 with 300ms delay
 4. Upserts events into PostgreSQL with deduplication
+5. Captures speaker bio, entityId, and speakerType from API contributors
 
 ### Database Schema
-- `sxsw_events` - Main events table with title, description, speakers (JSONB), tags, tracks, venue, dates, R2 upload status
+- `sxsw_events` - Main events table with title, description, speakers (JSONB with name/title/company/bio/entityId/speakerType), tags, tracks, venue, dates, R2 upload status
 - `scrape_jobs` - Tracks scraping progress (status, counts, errors)
+- `speaker_enrichments` - Caches Perplexity AI enrichment data per speaker (summary, companySummary, personLocation, companyLocation, keyInterests, linkedinUrl, companyWebsite, citations)
 - `users` - Default user table (unused)
+
+### Speaker Enrichment (Perplexity API)
+- Uses "sonar" model with structured prompt requesting: person summary, location, key interests, LinkedIn URL, company summary, company location, company website
+- Results cached in speaker_enrichments table (lookup by name+company)
+- Parser handles varying markdown formats (### headers, **bold:** labels, plain labels)
+- Requires: PERPLEXITY_API_KEY secret
 
 ### R2 Upload
 Each event is uploaded as `sxsw-events/{eventId}.json` to Cloudflare R2 using S3-compatible API.
 Requires: R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET_NAME
 
 ### API Endpoints
-- `GET /api/events` - List all scraped events
+- `GET /api/events` - List all scraped events (paginated with search/filter)
 - `GET /api/events/:id` - Get single event
 - `GET /api/stats` - Get aggregate statistics
 - `GET /api/scrape/status` - Get latest scrape job status
 - `POST /api/scrape/start` - Start scraping
 - `GET /api/r2/status` - Check R2 configuration
 - `POST /api/r2/upload-all` - Upload all un-uploaded events to R2
+- `GET /api/speakers/search?name=X&company=Y` - Search speaker with events and cached enrichment
+- `POST /api/speakers/enrich` - Trigger Perplexity enrichment for a speaker
+
+### Frontend Features
+- Event list with search, filter by track/tag, and pagination
+- Event detail dialog with speakers, venue, schedule info
+- Clickable venue names open venue dialog with Leaflet/OpenStreetMap map, address, and chronological event list
+- Clickable speaker names open speaker dialog with bio, profile image, events list, and AI enrichment button
+- AI enrichment shows: summary, location, key interests (as badges), LinkedIn link, company info with location and website, source citations
 
 ## Running
 `npm run dev` starts Express + Vite on port 5000
