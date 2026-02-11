@@ -3,10 +3,16 @@ import { storage } from "./storage";
 import type { InsertSxswEvent, SpeakerInfo } from "@shared/schema";
 import { log } from "./index";
 import { randomUUID } from "crypto";
+import {
+  analyzeEventPage,
+  preparePageContent,
+  type LLMExtractedEvent,
+} from "./llm-event-analyzer";
 
 const RSVP_LIST_URL = "https://rsvpatx.com/rsvp-list";
-const REQUEST_DELAY = 1500;
-const BATCH_SIZE = 5;
+const REQUEST_DELAY = 2000;
+const BATCH_SIZE = 2;
+const LLM_DELAY = 500;
 
 const HEADERS: Record<string, string> = {
   "User-Agent":
@@ -20,7 +26,12 @@ function delay(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-async function fetchPage(url: string): Promise<cheerio.CheerioAPI | null> {
+interface FetchResult {
+  $: cheerio.CheerioAPI;
+  rawHtml: string;
+}
+
+async function fetchPage(url: string): Promise<FetchResult | null> {
   try {
     const resp = await fetch(url, {
       headers: HEADERS,
@@ -31,8 +42,8 @@ async function fetchPage(url: string): Promise<cheerio.CheerioAPI | null> {
       log(`    Failed to fetch ${url}: HTTP ${resp.status}`, "unofficial");
       return null;
     }
-    const html = await resp.text();
-    return cheerio.load(html);
+    const rawHtml = await resp.text();
+    return { $: cheerio.load(rawHtml), rawHtml };
   } catch (err: any) {
     log(`    Failed to fetch ${url}: ${err.message}`, "unofficial");
     return null;
@@ -144,6 +155,8 @@ interface ScrapedEvent {
   rsvpUrl: string;
   platform: string;
   imageUrl?: string;
+  llmEventType?: string;
+  llmSpeakers?: { name: string; title?: string; company?: string }[];
 }
 
 function extractMetaTags(
@@ -458,11 +471,34 @@ function detectMultiEventPage(
   return events;
 }
 
+function mergeLlmData(event: Partial<ScrapedEvent>, llm: LLMExtractedEvent): void {
+  if (llm.title && (!event.title || event.title.length < 5)) event.title = llm.title;
+  if (llm.description && (!event.description || llm.description.length > (event.description?.length || 0))) {
+    event.description = llm.description;
+  }
+  if (llm.date) event.date = llm.date;
+  if (llm.startTime) event.startTime = llm.startTime;
+  if (llm.endTime) event.endTime = llm.endTime;
+  if (llm.venue) event.location = llm.venue;
+  if (llm.venueAddress) {
+    const venuePart = llm.venue || event.location || "";
+    event.location = venuePart
+      ? `${venuePart}, ${llm.venueAddress}`
+      : llm.venueAddress;
+  }
+  if (llm.organizer) event.organizer = llm.organizer;
+  if (llm.price && !event.price) event.price = llm.price;
+  if (llm.imageUrl && !event.imageUrl) event.imageUrl = llm.imageUrl;
+  if (llm.tags && llm.tags.length > 2) event.tags = llm.tags;
+  if (llm.eventType) event.llmEventType = llm.eventType;
+  if (llm.speakers && llm.speakers.length > 0) event.llmSpeakers = llm.speakers;
+}
+
 async function scrapeEventDetails(
   listing: RawListing,
 ): Promise<ScrapedEvent[]> {
-  const $ = await fetchPage(listing.rsvpUrl);
-  if (!$) {
+  const result = await fetchPage(listing.rsvpUrl);
+  if (!result) {
     return [
       {
         title: listing.title,
@@ -472,6 +508,8 @@ async function scrapeEventDetails(
       },
     ];
   }
+
+  const { $, rawHtml } = result;
 
   const event: Partial<ScrapedEvent> = {
     title: listing.title,
@@ -497,6 +535,14 @@ async function scrapeEventDetails(
       break;
   }
 
+  const pageContent = preparePageContent(rawHtml, listing.title, listing.date);
+  const llmResult = await analyzeEventPage(pageContent);
+  if (llmResult) {
+    log(`    LLM enriched: ${listing.title}`, "unofficial");
+    mergeLlmData(event, llmResult);
+  }
+  await delay(LLM_DELAY);
+
   const multiEvents = detectMultiEventPage(
     $,
     listing.title,
@@ -508,6 +554,9 @@ async function scrapeEventDetails(
       me.location = me.location || (event as ScrapedEvent).location;
       me.organizer = me.organizer || (event as ScrapedEvent).organizer;
       me.imageUrl = me.imageUrl || (event as ScrapedEvent).imageUrl;
+      me.tags = me.tags || (event as ScrapedEvent).tags;
+      me.llmEventType = me.llmEventType || (event as ScrapedEvent).llmEventType;
+      me.llmSpeakers = me.llmSpeakers || (event as ScrapedEvent).llmSpeakers;
       if (!me.date) me.date = listing.date;
     }
     return multiEvents;
@@ -518,6 +567,9 @@ async function scrapeEventDetails(
       se.location = se.location || (event as ScrapedEvent).location;
       se.organizer = se.organizer || (event as ScrapedEvent).organizer;
       se.imageUrl = se.imageUrl || (event as ScrapedEvent).imageUrl;
+      se.tags = se.tags || (event as ScrapedEvent).tags;
+      se.llmEventType = se.llmEventType || (event as ScrapedEvent).llmEventType;
+      se.llmSpeakers = se.llmSpeakers || (event as ScrapedEvent).llmSpeakers;
       se.rsvpUrl = listing.rsvpUrl;
       se.platform = listing.platform;
       if (!se.date && listing.date) se.date = listing.date;
@@ -613,21 +665,25 @@ function formatTimeStr(timeStr?: string): string | undefined {
 function scrapedToInsertEvent(scraped: ScrapedEvent): InsertSxswEvent {
   const eventId = `unofficial-${Buffer.from(scraped.rsvpUrl + scraped.title).toString("base64url").slice(0, 40)}`;
 
-  const tags: string[] = ["Unofficial", "SXSW 2025"];
-  if (scraped.platform && scraped.platform !== "generic") {
-    tags.push(`Platform: ${scraped.platform}`);
-  }
-  if (scraped.organizer) {
-    tags.push(`By: ${scraped.organizer}`);
-  }
-  if (scraped.price) {
-    tags.push(scraped.price.toLowerCase().includes("free") ? "Free" : `Price: ${scraped.price}`);
-  }
-  if (scraped.tags) {
-    tags.push(...scraped.tags);
+  let tags: string[];
+  if (scraped.tags && scraped.tags.length > 0) {
+    tags = scraped.tags.map((t) => t.replace(/SXSW 2025/gi, "SXSW 2026"));
+    if (!tags.includes("Unofficial")) tags.unshift("Unofficial");
+    if (!tags.includes("SXSW 2026")) tags.splice(1, 0, "SXSW 2026");
+  } else {
+    tags = ["Unofficial", "SXSW 2026"];
+    if (scraped.platform && scraped.platform !== "generic") {
+      tags.push(`Platform: ${scraped.platform}`);
+    }
+    if (scraped.organizer) {
+      tags.push(`By: ${scraped.organizer}`);
+    }
+    if (scraped.price) {
+      tags.push(scraped.price.toLowerCase().includes("free") ? "Free" : `Price: ${scraped.price}`);
+    }
   }
 
-  const eventType = classifyEventType(scraped.title, scraped.description);
+  const eventType = scraped.llmEventType || classifyEventType(scraped.title, scraped.description);
 
   let venue: string | undefined;
   let venueAddress: string | undefined;
@@ -652,7 +708,15 @@ function scrapedToInsertEvent(scraped: ScrapedEvent): InsertSxswEvent {
   }
 
   const speakers: SpeakerInfo[] = [];
-  if (scraped.organizer) {
+  if (scraped.llmSpeakers && scraped.llmSpeakers.length > 0) {
+    for (const s of scraped.llmSpeakers) {
+      speakers.push({
+        name: s.name,
+        title: s.title || undefined,
+        company: s.company || undefined,
+      });
+    }
+  } else if (scraped.organizer) {
     speakers.push({
       name: scraped.organizer,
       title: "Organizer",
@@ -688,11 +752,12 @@ function scrapedToInsertEvent(scraped: ScrapedEvent): InsertSxswEvent {
 
 async function getEventListings(): Promise<RawListing[]> {
   log(`Fetching event listing from ${RSVP_LIST_URL}...`, "unofficial");
-  const $ = await fetchPage(RSVP_LIST_URL);
-  if (!$) {
+  const result = await fetchPage(RSVP_LIST_URL);
+  if (!result) {
     log("Failed to fetch the RSVP list page.", "unofficial");
     return [];
   }
+  const $ = result.$;
 
   const events: RawListing[] = [];
   let currentDateContext = "";

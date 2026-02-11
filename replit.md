@@ -34,12 +34,26 @@ Currently targeting SXSW 2026.
 **Unofficial scraper** (`server/unofficial-scraper.ts`):
 1. Fetches the rsvpatx.com/rsvp-list page and parses event listings (bullet-pointed entries with RSVP links)
 2. Follows each RSVP link to extract details from Eventbrite, Luma, Splashthat, and other platforms
-3. Uses JSON-LD structured data, Open Graph meta tags, and DOM scraping as fallbacks
-4. Detects multi-event pages (e.g., "Fast Company House" with multiple sub-events) via schedule/agenda sections and JSON-LD ItemList
-5. Classifies events into types (Networking/Happy Hour, Panel/Discussion, Party, Workshop, etc.)
+3. Uses JSON-LD structured data, Open Graph meta tags, and DOM scraping as initial data extraction
+4. **LLM enrichment** via Anthropic Claude Sonnet 4.5 (`server/llm-event-analyzer.ts`) for robust extraction:
+   - Extracts comprehensive event details (title, description, speakers with titles/companies, venue, dates, times, pricing)
+   - Generates rich contextual tags (15+ per event) with correct "SXSW 2026" year tagging
+   - Falls back to traditional scraping if LLM is unavailable
+5. Detects multi-event pages (e.g., "Fast Company House" with multiple sub-events) via schedule/agenda sections and JSON-LD ItemList
 6. Converts scraped data into InsertSxswEvent format with source="UNOFFICIAL"
 7. Preserves RSVP URLs in eventUrl field for easy user access
-8. Batches requests (5 at a time) with 1.5s delay between batches
+8. Batches requests (2 at a time) with 1.5s delay between batches, 500ms LLM delay
+
+### LLM Integration (Anthropic Claude Sonnet 4.5)
+- Uses Replit AI Integrations (no API key required, billed to Replit credits)
+- Model: `claude-sonnet-4-5` via `@anthropic-ai/sdk` with Replit base URL
+- **Prompts stored in dedicated files** for easy editing:
+  - `server/prompts/unofficial-event-extraction.txt` - Event data extraction prompt
+  - `server/prompts/unofficial-event-tagging.txt` - Event tag generation prompt
+- Module: `server/llm-event-analyzer.ts` with two main functions:
+  - `analyzeEventWithLLM()` - Extracts structured event data from page content
+  - `generateEventTags()` - Creates contextual tags from extracted data
+- Page content is prepared by stripping HTML to text, truncating to 8000 chars
 
 ### Database Schema
 - `sxsw_events` - Main events table with title, description, speakers (JSONB with name/title/company/bio/entityId/speakerType), tags, tracks, venue, dates, source (SXSW, EDU, or UNOFFICIAL), R2 upload status
