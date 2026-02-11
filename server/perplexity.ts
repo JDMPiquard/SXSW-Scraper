@@ -24,6 +24,28 @@ export function isPerplexityConfigured(): boolean {
   return !!process.env.PERPLEXITY_API_KEY;
 }
 
+const INCONCLUSIVE_PATTERNS = [
+  /(?:could not|couldn'?t|unable to|cannot|can'?t)\s+(?:find|locate|identify|determine|verify|confirm)/i,
+  /no (?:specific |reliable |verified |publicly available |available )?(?:information|details|data|results|records|evidence)\s+(?:found|available|exists?|could be)/i,
+  /(?:does not appear|doesn'?t appear|do not appear)\s+(?:to (?:be|have|exist))/i,
+  /(?:there is no|there are no)\s+(?:known|public|available|verified|specific)/i,
+  /(?:not (?:a )?(?:widely|publicly) (?:known|recognized))/i,
+  /(?:no (?:matching|relevant) (?:results|records|information))/i,
+  /(?:I (?:was |am )?(?:unable|not able))/i,
+  /(?:search (?:did not|didn'?t) (?:return|yield|produce))/i,
+];
+
+function isInconclusiveResponse(content: string): boolean {
+  const lower = content.toLowerCase();
+  if (INCONCLUSIVE_PATTERNS.some((p) => p.test(content))) return true;
+  const inconclusiveCount = [
+    "unknown", "n/a", "not found", "not available",
+  ].reduce((count, phrase) => count + (lower.split(phrase).length - 1), 0);
+  return inconclusiveCount >= 4;
+}
+
+const NONE_FOUND = "none found in search";
+
 export async function enrichCompany(
   companyName: string,
   speakerName?: string,
@@ -90,6 +112,24 @@ export async function enrichCompany(
       const val = match[1].replace(/\n{3,}/g, "\n\n").trim();
       return (val.toLowerCase() === "n/a" || val.toLowerCase() === "unknown") ? "" : val;
     };
+
+    if (isInconclusiveResponse(content)) {
+      log(`Inconclusive result for company: ${companyName} — recording as not found`, "perplexity");
+      const enrichment = await storage.saveSpeakerEnrichment({
+        speakerName: speakerName || companyName,
+        speakerCompany: companyName,
+        entityId: null,
+        summary: null,
+        companySummary: NONE_FOUND,
+        personLocation: null,
+        companyLocation: null,
+        keyInterests: null,
+        linkedinUrl: null,
+        companyWebsite: null,
+        citations: null,
+      });
+      return enrichment;
+    }
 
     const allLabels = ["COMPANY_SUMMARY", "COMPANY_LOCATION", "COMPANY_WEBSITE", "COMPANY_INDUSTRY", "COMPANY_SIZE", "KEY_PRODUCTS"];
     const companySummary = extractField("COMPANY_SUMMARY", allLabels) || cleanMarkdown(content);
@@ -191,6 +231,24 @@ export async function enrichSpeaker(
       const val = match[1].replace(/\n{3,}/g, "\n\n").trim();
       return (val.toLowerCase() === "n/a" || val.toLowerCase() === "unknown") ? "" : val;
     };
+
+    if (isInconclusiveResponse(content)) {
+      log(`Inconclusive result for speaker: ${speakerName} — recording as not found`, "perplexity");
+      const enrichment = await storage.saveSpeakerEnrichment({
+        speakerName,
+        speakerCompany: speakerCompany || null,
+        entityId: entityId || null,
+        summary: NONE_FOUND,
+        companySummary: null,
+        personLocation: null,
+        companyLocation: null,
+        keyInterests: null,
+        linkedinUrl: null,
+        companyWebsite: null,
+        citations: null,
+      });
+      return enrichment;
+    }
 
     const allLabels = ["PERSON_SUMMARY", "PERSON_LOCATION", "KEY_INTERESTS", "LINKEDIN", "COMPANY_SUMMARY", "COMPANY_LOCATION", "COMPANY_WEBSITE"];
     const summary = extractField("PERSON_SUMMARY", allLabels) || cleanMarkdown(content);
