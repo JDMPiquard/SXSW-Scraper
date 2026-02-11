@@ -1391,7 +1391,7 @@ export default function Dashboard() {
   const uploadMutation = useMutation({
     mutationFn: () => apiRequest("POST", "/api/r2/upload-all"),
     onSuccess: () => {
-      toast({ title: "Upload started", description: "Uploading events to R2..." });
+      toast({ title: "Upload started", description: "Syncing events, people, and companies to R2..." });
       queryClient.invalidateQueries({ queryKey: ["/api/scrape/status"] });
     },
     onError: (err: Error) => {

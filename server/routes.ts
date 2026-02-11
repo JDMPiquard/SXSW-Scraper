@@ -3,7 +3,7 @@ import { createServer, type Server } from "http";
 import { storage } from "./storage";
 import { startScraping, isScrapingActive } from "./scraper";
 import { startUnofficialScraping, isUnofficialScrapingActive } from "./unofficial-scraper";
-import { uploadAllEventsToR2, isR2Configured } from "./r2";
+import { uploadAllToR2, uploadAllEventsToR2, uploadAllPeopleToR2, uploadAllCompaniesToR2, isR2Configured } from "./r2";
 import { enrichSpeaker, enrichCompany, isPerplexityConfigured } from "./perplexity";
 
 export async function registerRoutes(
@@ -229,7 +229,43 @@ export async function registerRoutes(
             "R2 is not configured. Set R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, and R2_BUCKET_NAME.",
         });
       }
+      const result = await uploadAllToR2();
+      res.json(result);
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  app.post("/api/r2/upload-events", async (_req, res) => {
+    try {
+      if (!isR2Configured()) {
+        return res.status(400).json({ message: "R2 is not configured." });
+      }
       const result = await uploadAllEventsToR2();
+      res.json(result);
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  app.post("/api/r2/upload-people", async (_req, res) => {
+    try {
+      if (!isR2Configured()) {
+        return res.status(400).json({ message: "R2 is not configured." });
+      }
+      const result = await uploadAllPeopleToR2();
+      res.json(result);
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  app.post("/api/r2/upload-companies", async (_req, res) => {
+    try {
+      if (!isR2Configured()) {
+        return res.status(400).json({ message: "R2 is not configured." });
+      }
+      const result = await uploadAllCompaniesToR2();
       res.json(result);
     } catch (err: any) {
       res.status(500).json({ message: err.message });

@@ -1,7 +1,7 @@
 import { S3Client, PutObjectCommand } from "@aws-sdk/client-s3";
 import { storage } from "./storage";
 import { log } from "./index";
-import type { SxswEvent } from "@shared/schema";
+import type { SxswEvent, SpeakerEnrichment } from "@shared/schema";
 
 let s3Client: S3Client | null = null;
 
@@ -30,7 +30,22 @@ function getS3Client(): S3Client {
   return s3Client;
 }
 
-function eventToDocument(event: SxswEvent): object {
+function getBucketName(): string {
+  const bucketName = process.env.R2_BUCKET_NAME;
+  if (!bucketName) {
+    throw new Error("R2_BUCKET_NAME not configured.");
+  }
+  return bucketName;
+}
+
+function sanitizeFilename(name: string): string {
+  return name
+    .replace(/[^a-zA-Z0-9\s\-_.]/g, "")
+    .replace(/\s+/g, "_")
+    .substring(0, 100);
+}
+
+function buildEventDocument(event: SxswEvent): object {
   return {
     id: event.eventId,
     title: event.title,
@@ -39,40 +54,118 @@ function eventToDocument(event: SxswEvent): object {
     startTime: event.startTime || "",
     endTime: event.endTime || "",
     venue: event.venue || "",
+    venueBuilding: event.venueBuilding || "",
+    venueAddress: event.venueAddress || "",
+    venueLat: event.venueLat || "",
+    venueLon: event.venueLon || "",
     venueUrl: event.venueUrl || "",
     eventType: event.eventType || "",
     eventUrl: event.eventUrl,
+    imageUrl: event.imageUrl || "",
     tags: event.tags || [],
     tracks: event.tracks || [],
     speakers: (event.speakers || []).map((s) => ({
       name: s.name,
       title: s.title || "",
       company: s.company || "",
+      imageUrl: s.imageUrl || "",
+      profileUrl: s.profileUrl || "",
+      bio: s.bio || "",
+      speakerType: s.speakerType || "",
     })),
     presentedBy: event.presentedBy || "",
+    source: event.source || "",
     scrapedAt: event.scrapedAt,
   };
 }
 
-export async function uploadEventToR2(event: SxswEvent): Promise<string> {
-  const bucketName = process.env.R2_BUCKET_NAME;
-  if (!bucketName) {
-    throw new Error("R2_BUCKET_NAME not configured.");
-  }
+function buildPersonDocument(
+  speaker: { name: string; title?: string; company?: string; imageUrl?: string; bio?: string; speakerType?: string; profileUrl?: string },
+  events: SxswEvent[],
+  enrichment: SpeakerEnrichment | null,
+): object {
+  return {
+    name: speaker.name,
+    title: speaker.title || "",
+    company: speaker.company || "",
+    imageUrl: speaker.imageUrl || "",
+    bio: speaker.bio || "",
+    speakerType: speaker.speakerType || "",
+    profileUrl: speaker.profileUrl || "",
+    enrichment: enrichment
+      ? {
+          summary: enrichment.summary || "",
+          personLocation: enrichment.personLocation || "",
+          keyInterests: enrichment.keyInterests || "",
+          linkedinUrl: enrichment.linkedinUrl || "",
+          citations: enrichment.citations || [],
+        }
+      : null,
+    events: events.map((e) => ({
+      id: e.eventId,
+      title: e.title,
+      date: e.date || "",
+      startTime: e.startTime || "",
+      endTime: e.endTime || "",
+      eventType: e.eventType || "",
+      venue: e.venue || "",
+      tracks: e.tracks || [],
+    })),
+  };
+}
 
+function buildCompanyDocument(
+  companyName: string,
+  speakers: { name: string; title?: string; company?: string; imageUrl?: string }[],
+  events: SxswEvent[],
+  enrichment: SpeakerEnrichment | null,
+): object {
+  return {
+    company: companyName,
+    enrichment: enrichment
+      ? {
+          companySummary: enrichment.companySummary || "",
+          companyLocation: enrichment.companyLocation || "",
+          companyWebsite: enrichment.companyWebsite || "",
+          citations: enrichment.citations || [],
+        }
+      : null,
+    speakers: speakers.map((s) => ({
+      name: s.name,
+      title: s.title || "",
+      imageUrl: s.imageUrl || "",
+    })),
+    events: events.map((e) => ({
+      id: e.eventId,
+      title: e.title,
+      date: e.date || "",
+      startTime: e.startTime || "",
+      endTime: e.endTime || "",
+      eventType: e.eventType || "",
+      venue: e.venue || "",
+      tracks: e.tracks || [],
+    })),
+  };
+}
+
+async function uploadToR2(key: string, data: object): Promise<void> {
   const client = getS3Client();
-  const document = eventToDocument(event);
-  const key = `sxsw-events/${event.eventId}.json`;
+  const bucketName = getBucketName();
 
   await client.send(
     new PutObjectCommand({
       Bucket: bucketName,
       Key: key,
-      Body: JSON.stringify(document, null, 2),
+      Body: JSON.stringify(data, null, 2),
       ContentType: "application/json",
     }),
   );
+}
 
+export async function uploadEventToR2(event: SxswEvent): Promise<string> {
+  const document = buildEventDocument(event);
+  const key = `Events/${sanitizeFilename(event.eventId)}.json`;
+  await uploadToR2(key, document);
   return key;
 }
 
@@ -93,16 +186,124 @@ export async function uploadAllEventsToR2(): Promise<{
       uploaded++;
 
       if (uploaded % 20 === 0) {
-        log(`Uploaded ${uploaded}/${events.length} to R2`, "r2");
+        log(`Uploaded ${uploaded}/${events.length} events to R2`, "r2");
       }
     } catch (err: any) {
       errors++;
-      log(`Error uploading ${event.eventId}: ${err.message}`, "r2");
+      log(`Error uploading event ${event.eventId}: ${err.message}`, "r2");
     }
   }
 
-  log(`R2 upload complete. ${uploaded} uploaded, ${errors} errors.`, "r2");
+  log(`Events upload complete. ${uploaded} uploaded, ${errors} errors.`, "r2");
   return { uploaded, errors };
+}
+
+export async function uploadAllPeopleToR2(): Promise<{
+  uploaded: number;
+  errors: number;
+}> {
+  const presenters = await storage.getAllPresenters();
+  let uploaded = 0;
+  let errors = 0;
+
+  log(`Starting R2 upload for ${presenters.length} people...`, "r2");
+
+  for (const presenter of presenters) {
+    try {
+      const events = await storage.getEventsBySpeakerName(presenter.name);
+      const enrichment = await storage.getSpeakerEnrichment(
+        presenter.name,
+        presenter.company || undefined,
+      );
+      const document = buildPersonDocument(
+        {
+          name: presenter.name,
+          title: presenter.title,
+          company: presenter.company,
+          imageUrl: presenter.imageUrl,
+        },
+        events,
+        enrichment,
+      );
+      const key = `People/${sanitizeFilename(presenter.name)}.json`;
+      await uploadToR2(key, document);
+      uploaded++;
+
+      if (uploaded % 20 === 0) {
+        log(`Uploaded ${uploaded}/${presenters.length} people to R2`, "r2");
+      }
+    } catch (err: any) {
+      errors++;
+      log(`Error uploading person ${presenter.name}: ${err.message}`, "r2");
+    }
+  }
+
+  log(`People upload complete. ${uploaded} uploaded, ${errors} errors.`, "r2");
+  return { uploaded, errors };
+}
+
+export async function uploadAllCompaniesToR2(): Promise<{
+  uploaded: number;
+  errors: number;
+}> {
+  const companies = await storage.getAllCompanies();
+  let uploaded = 0;
+  let errors = 0;
+
+  log(`Starting R2 upload for ${companies.length} companies...`, "r2");
+
+  for (const comp of companies) {
+    try {
+      const [speakers, events, enrichments] = await Promise.all([
+        storage.getSpeakersByCompany(comp.company),
+        storage.getEventsByCompany(comp.company),
+        storage.getCompanyEnrichments(comp.company),
+      ]);
+      const bestEnrichment =
+        enrichments.find((e) => e.companySummary) || enrichments[0] || null;
+      const document = buildCompanyDocument(
+        comp.company,
+        speakers,
+        events,
+        bestEnrichment,
+      );
+      const key = `Companies/${sanitizeFilename(comp.company)}.json`;
+      await uploadToR2(key, document);
+      uploaded++;
+
+      if (uploaded % 20 === 0) {
+        log(`Uploaded ${uploaded}/${companies.length} companies to R2`, "r2");
+      }
+    } catch (err: any) {
+      errors++;
+      log(`Error uploading company ${comp.company}: ${err.message}`, "r2");
+    }
+  }
+
+  log(
+    `Companies upload complete. ${uploaded} uploaded, ${errors} errors.`,
+    "r2",
+  );
+  return { uploaded, errors };
+}
+
+export async function uploadAllToR2(): Promise<{
+  events: { uploaded: number; errors: number };
+  people: { uploaded: number; errors: number };
+  companies: { uploaded: number; errors: number };
+}> {
+  log("Starting full R2 sync...", "r2");
+
+  const events = await uploadAllEventsToR2();
+  const people = await uploadAllPeopleToR2();
+  const companies = await uploadAllCompaniesToR2();
+
+  log(
+    `Full R2 sync complete. Events: ${events.uploaded}/${events.uploaded + events.errors}, People: ${people.uploaded}/${people.uploaded + people.errors}, Companies: ${companies.uploaded}/${companies.uploaded + companies.errors}`,
+    "r2",
+  );
+
+  return { events, people, companies };
 }
 
 export function isR2Configured(): boolean {
