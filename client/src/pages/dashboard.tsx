@@ -1409,7 +1409,7 @@ export default function Dashboard() {
   const uploadMutation = useMutation({
     mutationFn: async () => {
       const res = await apiRequest("POST", "/api/r2/upload-all");
-      return res as {
+      return (await res.json()) as {
         events: { uploaded: number; errors: number };
         people: { uploaded: number; errors: number };
         companies: { uploaded: number; errors: number };
