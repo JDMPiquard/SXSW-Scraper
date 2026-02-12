@@ -5,8 +5,6 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
-import { ScrollArea } from "@/components/ui/scroll-area";
-import { Separator } from "@/components/ui/separator";
 import {
   Search,
   Calendar,
@@ -22,42 +20,51 @@ import {
 } from "lucide-react";
 import { Link } from "wouter";
 
-interface AiSearchSource {
-  fileName: string;
+interface AiSearchDataItem {
+  file_id: string;
+  filename: string;
   score: number;
-  content: string;
+  attributes: Record<string, any>;
+  content: Array<{ id: string; type: string; text: string }>;
 }
 
 interface AiSearchResult {
   result: {
     response: string;
-    sources: AiSearchSource[];
+    data: AiSearchDataItem[];
+    search_query: string;
   };
   success: boolean;
 }
 
-function parseEventFromSource(source: AiSearchSource): Record<string, any> | null {
+function parseEventFromDataItem(item: AiSearchDataItem): Record<string, any> | null {
+  if (!item.content || item.content.length === 0) return null;
+  const fullText = item.content.map(c => c.text).join("\n");
+  const jsonStart = fullText.indexOf("{");
+  if (jsonStart === -1) return null;
   try {
-    const parsed = JSON.parse(source.content);
+    const parsed = JSON.parse(fullText.substring(jsonStart));
     return parsed;
   } catch {
     return null;
   }
 }
 
-function EventResultCard({ source }: { source: AiSearchSource }) {
-  const event = parseEventFromSource(source);
+function EventResultCard({ item }: { item: AiSearchDataItem }) {
+  const event = parseEventFromDataItem(item);
+  const folder = item.filename.split("/")[0];
 
   if (!event) {
+    const previewText = item.content?.map(c => c.text).join(" ").substring(0, 300) || "";
     return (
       <Card className="p-4">
         <div className="flex items-start gap-3">
           <FileText className="w-5 h-5 text-muted-foreground shrink-0 mt-0.5" />
           <div className="min-w-0 flex-1">
-            <p className="text-sm font-medium mb-1">{source.fileName}</p>
-            <p className="text-sm text-muted-foreground line-clamp-3">{source.content.substring(0, 300)}</p>
+            <p className="text-sm font-medium mb-1">{item.filename}</p>
+            <p className="text-sm text-muted-foreground line-clamp-3">{previewText}</p>
             <div className="mt-2">
-              <Badge variant="secondary">{Math.round(source.score * 100)}% match</Badge>
+              <Badge variant="secondary">{Math.round(item.score * 100)}% match</Badge>
             </div>
           </div>
         </div>
@@ -65,7 +72,7 @@ function EventResultCard({ source }: { source: AiSearchSource }) {
     );
   }
 
-  const title = event.title || event.name || source.fileName;
+  const title = event.title || event.name || item.filename;
   const description = event.description || event.summary;
   const date = event.date || event.event_date;
   const startTime = event.startTime || event.start_time;
@@ -73,7 +80,6 @@ function EventResultCard({ source }: { source: AiSearchSource }) {
   const venue = event.venue || event.venue_name;
   const venueBuilding = event.venueBuilding || event.venue_building;
   const eventUrl = event.eventUrl || event.event_url || event.url;
-  const tags = event.tags || [];
   const speakers = event.speakers || event.contributors || [];
   const tracks = event.tracks || [];
   const source_type = event.source;
@@ -95,13 +101,16 @@ function EventResultCard({ source }: { source: AiSearchSource }) {
                   {source_type}
                 </Badge>
               )}
+              {folder && folder !== "Events" && (
+                <Badge variant="outline">{folder.replace(/\/$/, "")}</Badge>
+              )}
             </div>
             {eventType && (
               <span className="text-xs text-muted-foreground">{eventType}</span>
             )}
           </div>
           <Badge variant="secondary" className="shrink-0">
-            {Math.round(source.score * 100)}%
+            {Math.round(item.score * 100)}%
           </Badge>
         </div>
 
@@ -173,7 +182,6 @@ function EventResultCard({ source }: { source: AiSearchSource }) {
 
 export default function AiSearchPage() {
   const [searchInput, setSearchInput] = useState("");
-  const [lastQuery, setLastQuery] = useState("");
 
   const searchMutation = useMutation({
     mutationFn: async (query: string) => {
@@ -185,7 +193,6 @@ export default function AiSearchPage() {
   const handleSearch = () => {
     const trimmed = searchInput.trim();
     if (!trimmed) return;
-    setLastQuery(trimmed);
     searchMutation.mutate(trimmed);
   };
 
@@ -194,7 +201,7 @@ export default function AiSearchPage() {
   };
 
   const result = searchMutation.data;
-  const sources = result?.result?.sources || [];
+  const dataItems = result?.result?.data || [];
 
   return (
     <div className="min-h-screen bg-background">
@@ -264,34 +271,34 @@ export default function AiSearchPage() {
                   <Sparkles className="w-5 h-5 text-primary shrink-0 mt-0.5" />
                   <div className="min-w-0 flex-1">
                     <h3 className="text-sm font-medium mb-2">AI Summary</h3>
-                    <p className="text-sm text-muted-foreground whitespace-pre-wrap leading-relaxed" data-testid="text-ai-summary">
+                    <div className="text-sm text-muted-foreground whitespace-pre-wrap leading-relaxed" data-testid="text-ai-summary">
                       {result.result.response}
-                    </p>
+                    </div>
                   </div>
                 </div>
               </Card>
             )}
 
-            {sources.length > 0 && (
+            {dataItems.length > 0 && (
               <>
                 <div className="flex items-center justify-between">
                   <h2 className="text-lg font-semibold" data-testid="text-results-heading">
-                    Related Events
-                    <span className="text-muted-foreground font-normal ml-1 text-sm">({sources.length})</span>
+                    Source Documents
+                    <span className="text-muted-foreground font-normal ml-1 text-sm">({dataItems.length})</span>
                   </h2>
                 </div>
 
                 <div className="space-y-3">
-                  {sources.map((source, i) => (
-                    <EventResultCard key={i} source={source} />
+                  {dataItems.map((item, i) => (
+                    <EventResultCard key={item.file_id || i} item={item} />
                   ))}
                 </div>
               </>
             )}
 
-            {sources.length === 0 && result.result?.response && (
+            {dataItems.length === 0 && result.result?.response && (
               <p className="text-sm text-muted-foreground text-center py-4">
-                No specific event sources matched, but the AI provided a summary above.
+                No specific source documents matched, but the AI provided a summary above.
               </p>
             )}
           </div>
@@ -309,7 +316,6 @@ export default function AiSearchPage() {
                   size="sm"
                   onClick={() => {
                     setSearchInput(suggestion);
-                    setLastQuery(suggestion);
                     searchMutation.mutate(suggestion);
                   }}
                   data-testid={`button-suggestion-${suggestion.substring(0, 20).replace(/\s/g, "-")}`}

@@ -272,7 +272,7 @@ export async function registerRoutes(
 
       const accountId = process.env.R2_ACCOUNT_ID;
       const apiToken = process.env.CLOUDFLARE_AI_SEARCH_API_TOKEN;
-      const autoragName = "sxsw-explorer";
+      const autoragName = "sxsw-search";
 
       if (!accountId || !apiToken) {
         return res.status(400).json({
