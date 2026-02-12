@@ -83,6 +83,14 @@ Requires: R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET_NAME
 - `POST /api/speakers/enrich` - Trigger Perplexity enrichment for a speaker
 - `GET /api/companies/search?company=X` - Search company: returns speakers, events, and enrichment data
 - `POST /api/companies/enrich` - Trigger Perplexity enrichment for a company (summary, website, location, products)
+- `POST /api/ai-search` - Proxy to Cloudflare AI Search (body: `{ query: string, maxResults?: number }`)
+
+### Cloudflare AI Search Integration
+- Instance name: `sxsw-search` (AutoRAG connected to R2 bucket `sxsw-events-2026`)
+- Backend proxies to `https://api.cloudflare.com/client/v4/accounts/{ACCOUNT_ID}/autorag/rags/sxsw-search/ai-search`
+- Returns AI-generated summary (`result.response`) and source documents (`result.data[]` with filename, score, content chunks)
+- Frontend search page at `/search` with natural language input and event result cards
+- Requires: R2_ACCOUNT_ID, CLOUDFLARE_AI_SEARCH_API_TOKEN secrets
 
 ### Frontend Features
 - Event list with search, filter by track/tag/source, and pagination
