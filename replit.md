@@ -86,6 +86,24 @@ Requires: R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET_NAME
 - `POST /api/companies/enrich` - Trigger Perplexity enrichment for a company (summary, website, location, products)
 - `POST /api/ai-search` - Proxy to Cloudflare AI Search (body: `{ query: string, maxResults?: number }`)
 
+### Mobile API Endpoints (for external mobile app consumption)
+All mobile endpoints are under `/api/mobile/` and return paginated, filterable JSON responses.
+- `GET /api/mobile/events` - Search/filter events with pagination
+  - Query params: `search`, `track`, `tag`, `source` (SXSW|EDU|UNOFFICIAL), `eventType`, `venue`, `date`, `startDate`, `endDate`, `page` (default 1), `limit` (default 20, max 100)
+  - Returns: `{ events[], total, page, limit, totalPages }`
+- `GET /api/mobile/events/:id` - Get single event by ID (supports both internal UUID and eventId)
+- `GET /api/mobile/presenters` - Search/filter presenters with pagination
+  - Query params: `search`, `company`, `page`, `limit`
+  - Returns: `{ presenters[], total, page, limit, totalPages }`
+- `GET /api/mobile/presenters/:name` - Get presenter details with events and enrichment
+  - Returns: `{ speaker, events[], enrichment }`
+- `POST /api/mobile/ai-search` - AI-powered search via Cloudflare AutoRAG
+  - Body: `{ query: string, maxResults?: number, startDate?, endDate?, startTime?, endTime? }`
+  - Returns: `{ success, response, results[] }` with enriched event/person/company results
+- `GET /api/mobile/filters` - Get available filter options (tracks, eventTypes, sources)
+- Implementation file: `server/mobile-routes.ts`
+- Storage methods for pagination/filtering: `searchEvents()`, `searchPresenters()`, `getPresenterByName()` in `server/storage.ts`
+
 ### Cloudflare AI Search Integration
 - Instance name: `sxsw-search` (AutoRAG connected to R2 bucket `sxsw-events-2026`)
 - Backend proxies to `https://api.cloudflare.com/client/v4/accounts/{ACCOUNT_ID}/autorag/rags/sxsw-search/ai-search`

@@ -5,6 +5,7 @@ import { startScraping, isScrapingActive } from "./scraper";
 import { startUnofficialScraping, isUnofficialScrapingActive } from "./unofficial-scraper";
 import { uploadAllToR2, uploadAllEventsToR2, uploadAllPeopleToR2, uploadAllCompaniesToR2, isR2Configured, getLastSyncResult } from "./r2";
 import { enrichSpeaker, enrichCompany, isPerplexityConfigured } from "./perplexity";
+import { registerMobileRoutes } from "./mobile-routes";
 
 export async function registerRoutes(
   httpServer: Server,
@@ -428,6 +429,8 @@ export async function registerRoutes(
       res.status(500).json({ message: err.message });
     }
   });
+
+  registerMobileRoutes(app);
 
   app.post("/api/r2/upload-companies", async (_req, res) => {
     try {

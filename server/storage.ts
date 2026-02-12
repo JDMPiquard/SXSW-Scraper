@@ -55,6 +55,33 @@ export interface IStorage {
   getCompanyEnrichments(company: string): Promise<SpeakerEnrichment[]>;
   saveSpeakerEnrichment(enrichment: InsertSpeakerEnrichment): Promise<SpeakerEnrichment>;
 
+  searchEvents(params: {
+    search?: string;
+    track?: string;
+    tag?: string;
+    source?: string;
+    eventType?: string;
+    venue?: string;
+    date?: string;
+    startDate?: string;
+    endDate?: string;
+    page?: number;
+    limit?: number;
+  }): Promise<{ events: SxswEvent[]; total: number; page: number; limit: number; totalPages: number }>;
+
+  searchPresenters(params: {
+    search?: string;
+    company?: string;
+    page?: number;
+    limit?: number;
+  }): Promise<{ presenters: { name: string; title?: string; company?: string; imageUrl?: string; eventCount: number; enrichment?: SpeakerEnrichment | null }[]; total: number; page: number; limit: number; totalPages: number }>;
+
+  getPresenterByName(name: string): Promise<{
+    speaker: { name: string; title?: string; company?: string; imageUrl?: string; bio?: string; speakerType?: string; entityId?: number; profileUrl?: string } | null;
+    events: SxswEvent[];
+    enrichment: SpeakerEnrichment | null;
+  }>;
+
   createScrapeJob(job: InsertScrapeJob): Promise<ScrapeJob>;
   updateScrapeJob(
     id: string,
@@ -325,6 +352,173 @@ export class DatabaseStorage implements IStorage {
       .values(enrichment)
       .returning();
     return result;
+  }
+
+  async searchEvents(params: {
+    search?: string;
+    track?: string;
+    tag?: string;
+    source?: string;
+    eventType?: string;
+    venue?: string;
+    date?: string;
+    startDate?: string;
+    endDate?: string;
+    page?: number;
+    limit?: number;
+  }): Promise<{ events: SxswEvent[]; total: number; page: number; limit: number; totalPages: number }> {
+    const page = Math.max(1, params.page || 1);
+    const limit = Math.min(100, Math.max(1, params.limit || 20));
+    const offset = (page - 1) * limit;
+
+    const conditions: any[] = [];
+
+    if (params.search) {
+      const searchTerm = `%${params.search}%`;
+      conditions.push(
+        sql`(${sxswEvents.title} ILIKE ${searchTerm} OR ${sxswEvents.description} ILIKE ${searchTerm} OR ${sxswEvents.presentedBy} ILIKE ${searchTerm})`
+      );
+    }
+
+    if (params.track) {
+      conditions.push(sql`${params.track} = ANY(${sxswEvents.tracks})`);
+    }
+
+    if (params.tag) {
+      conditions.push(sql`${params.tag} = ANY(${sxswEvents.tags})`);
+    }
+
+    if (params.source) {
+      conditions.push(eq(sxswEvents.source, params.source));
+    }
+
+    if (params.eventType) {
+      conditions.push(eq(sxswEvents.eventType, params.eventType));
+    }
+
+    if (params.venue) {
+      conditions.push(sql`${sxswEvents.venueBuilding} ILIKE ${`%${params.venue}%`}`);
+    }
+
+    if (params.date) {
+      conditions.push(sql`${sxswEvents.date} ILIKE ${`%${params.date}%`}`);
+    }
+
+    if (params.startDate) {
+      conditions.push(sql`${sxswEvents.date} >= ${params.startDate}`);
+    }
+
+    if (params.endDate) {
+      conditions.push(sql`${sxswEvents.date} <= ${params.endDate}`);
+    }
+
+    const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
+
+    const [countResult] = await db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(sxswEvents)
+      .where(whereClause);
+
+    const total = countResult?.count || 0;
+
+    const events = await db
+      .select()
+      .from(sxswEvents)
+      .where(whereClause)
+      .orderBy(sxswEvents.date, sxswEvents.startTime)
+      .limit(limit)
+      .offset(offset);
+
+    return {
+      events,
+      total,
+      page,
+      limit,
+      totalPages: Math.ceil(total / limit),
+    };
+  }
+
+  async searchPresenters(params: {
+    search?: string;
+    company?: string;
+    page?: number;
+    limit?: number;
+  }): Promise<{ presenters: { name: string; title?: string; company?: string; imageUrl?: string; eventCount: number; enrichment?: SpeakerEnrichment | null }[]; total: number; page: number; limit: number; totalPages: number }> {
+    const page = Math.max(1, params.page || 1);
+    const limit = Math.min(100, Math.max(1, params.limit || 20));
+    const offset = (page - 1) * limit;
+
+    const filterParts: ReturnType<typeof sql>[] = [];
+    filterParts.push(sql`e.speakers IS NOT NULL AND speaker->>'name' IS NOT NULL`);
+
+    if (params.search) {
+      filterParts.push(sql`speaker->>'name' ILIKE ${'%' + params.search + '%'}`);
+    }
+
+    if (params.company) {
+      filterParts.push(sql`speaker->>'company' ILIKE ${'%' + params.company + '%'}`);
+    }
+
+    const whereFragment = sql.join(filterParts, sql` AND `);
+
+    const countResult = await db.execute(
+      sql`SELECT count(DISTINCT speaker->>'name')::int as count
+          FROM sxsw_events e, jsonb_array_elements(e.speakers::jsonb) AS speaker
+          WHERE ${whereFragment}`
+    );
+
+    const total = Number((countResult as any).rows?.[0]?.count || 0);
+
+    const dataResult = await db.execute(
+      sql`SELECT 
+            speaker->>'name' as name,
+            (array_agg(speaker->>'title'))[1] as title,
+            (array_agg(speaker->>'company'))[1] as company,
+            (array_agg(speaker->>'imageUrl'))[1] as "imageUrl",
+            count(DISTINCT e.id)::int as "eventCount"
+          FROM sxsw_events e, jsonb_array_elements(e.speakers::jsonb) AS speaker
+          WHERE ${whereFragment}
+          GROUP BY speaker->>'name'
+          ORDER BY speaker->>'name'
+          LIMIT ${limit} OFFSET ${offset}`
+    );
+
+    const presenters = (dataResult as any).rows || [];
+
+    return {
+      presenters,
+      total,
+      page,
+      limit,
+      totalPages: Math.ceil(total / limit),
+    };
+  }
+
+  async getPresenterByName(name: string): Promise<{
+    speaker: { name: string; title?: string; company?: string; imageUrl?: string; bio?: string; speakerType?: string; entityId?: number; profileUrl?: string } | null;
+    events: SxswEvent[];
+    enrichment: SpeakerEnrichment | null;
+  }> {
+    const events = await this.getEventsBySpeakerName(name);
+    let speakerInfo = null;
+    for (const event of events) {
+      const match = event.speakers?.find((s) => s.name === name);
+      if (match) {
+        speakerInfo = {
+          name: match.name,
+          title: match.title,
+          company: match.company,
+          imageUrl: match.imageUrl,
+          bio: match.bio,
+          speakerType: match.speakerType,
+          entityId: match.entityId,
+          profileUrl: match.profileUrl,
+        };
+        break;
+      }
+    }
+    const enrichment = await this.getSpeakerEnrichment(name, speakerInfo?.company || undefined);
+    return { speaker: speakerInfo, events, enrichment };
   }
 
   async createScrapeJob(job: InsertScrapeJob): Promise<ScrapeJob> {
