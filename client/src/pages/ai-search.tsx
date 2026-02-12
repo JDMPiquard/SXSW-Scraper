@@ -162,12 +162,35 @@ function CompanyRow({ data, score, onClick }: { data: { company: string; speaker
 
 const emptyFilters: SearchFilters = { startDate: "", endDate: "", startTime: "", endTime: "" };
 
+function getResultKey(r: EnrichedResult): string {
+  if (r.type === "event" && r.data?.eventId) return `event-${r.data.eventId}`;
+  if (r.type === "person" && r.data?.speaker?.name) return `person-${r.data.speaker.name}`;
+  if (r.type === "company" && r.data?.company) return `company-${r.data.company}`;
+  return `${r.type}-${r.filename || "no-file"}-${r.score}`;
+}
+
+function mergeResults(existing: EnrichedResult[], incoming: EnrichedResult[]): EnrichedResult[] {
+  const seen = new Set(existing.map(getResultKey));
+  const merged = [...existing];
+  for (const r of incoming) {
+    const key = getResultKey(r);
+    if (!seen.has(key)) {
+      seen.add(key);
+      merged.push(r);
+    }
+  }
+  return merged;
+}
+
 export default function AiSearchPage() {
   const [searchInput, setSearchInput] = useState("");
   const [filters, setFilters] = useState<SearchFilters>(emptyFilters);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [currentMax, setCurrentMax] = useState(INITIAL_MAX);
   const [lastQuery, setLastQuery] = useState("");
+  const [accumulatedResults, setAccumulatedResults] = useState<EnrichedResult[]>([]);
+  const [hasSearched, setHasSearched] = useState(false);
+  const [isLoadingMore, setIsLoadingMore] = useState(false);
   const dialogState = useDialogState();
 
   const searchMutation = useMutation({
@@ -180,23 +203,45 @@ export default function AiSearchPage() {
       const res = await apiRequest("POST", "/api/ai-search", body);
       return (await res.json()) as SearchResponse;
     },
+    onSuccess: (data) => {
+      const incoming = data?.results || [];
+      if (isLoadingMore) {
+        setAccumulatedResults((prev) => mergeResults(prev, incoming));
+      } else {
+        setAccumulatedResults(incoming);
+      }
+      setIsLoadingMore(false);
+    },
+    onError: () => {
+      setIsLoadingMore(false);
+    },
   });
+
+  const handleSearch = useCallback(() => {
+    const trimmed = searchInput.trim();
+    if (!trimmed) return;
+    setLastQuery(trimmed);
+    setCurrentMax(INITIAL_MAX);
+    setIsLoadingMore(false);
+    setHasSearched(true);
+    searchMutation.mutate({ query: trimmed, maxResults: INITIAL_MAX, dateFilters: filters });
+  }, [searchInput, filters, searchMutation]);
 
   const doSearch = useCallback((query: string, max: number, dateFilters: SearchFilters) => {
     const trimmed = query.trim();
     if (!trimmed) return;
     setLastQuery(trimmed);
     setCurrentMax(max);
+    setIsLoadingMore(false);
+    setHasSearched(true);
     searchMutation.mutate({ query: trimmed, maxResults: max, dateFilters });
   }, [searchMutation]);
 
-  const handleSearch = () => {
-    doSearch(searchInput, INITIAL_MAX, filters);
-  };
-
   const handleLoadMore = () => {
     const newMax = currentMax + LOAD_MORE_INCREMENT;
-    doSearch(lastQuery, newMax, filters);
+    setCurrentMax(newMax);
+    setIsLoadingMore(true);
+    searchMutation.mutate({ query: lastQuery, maxResults: newMax, dateFilters: filters });
   };
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
@@ -209,8 +254,7 @@ export default function AiSearchPage() {
 
   const hasActiveFilters = filters.startDate || filters.endDate || filters.startTime || filters.endTime;
 
-  const result = searchMutation.data;
-  const results = result?.results || [];
+  const results = accumulatedResults;
 
   const handleResultClick = (r: EnrichedResult) => {
     if (r.type === "event" && r.data) {
@@ -360,7 +404,7 @@ export default function AiSearchPage() {
           </div>
         )}
 
-        {searchMutation.isPending && (
+        {searchMutation.isPending && !isLoadingMore && (
           <div className="flex items-center justify-center py-8 gap-2">
             <Loader2 className="w-5 h-5 animate-spin text-muted-foreground" />
             <p className="text-sm text-muted-foreground">Searching...</p>
@@ -375,7 +419,7 @@ export default function AiSearchPage() {
           </Card>
         )}
 
-        {result && !searchMutation.isPending && (
+        {hasSearched && !(searchMutation.isPending && !isLoadingMore) && (
           <div className="space-y-2">
             {results.length > 0 && (
               <>
@@ -404,15 +448,16 @@ export default function AiSearchPage() {
 
                 <Card>
                   <div className="divide-y">
-                    {results.map((r, i) => {
+                    {results.map((r) => {
+                      const key = getResultKey(r);
                       if (r.type === "event" && r.data) {
-                        return <EventRow key={i} event={r.data} score={r.score} onClick={() => handleResultClick(r)} />;
+                        return <EventRow key={key} event={r.data} score={r.score} onClick={() => handleResultClick(r)} />;
                       }
                       if (r.type === "person" && r.data) {
-                        return <PersonRow key={i} data={r.data} score={r.score} onClick={() => handleResultClick(r)} />;
+                        return <PersonRow key={key} data={r.data} score={r.score} onClick={() => handleResultClick(r)} />;
                       }
                       if (r.type === "company" && r.data) {
-                        return <CompanyRow key={i} data={r.data} score={r.score} onClick={() => handleResultClick(r)} />;
+                        return <CompanyRow key={key} data={r.data} score={r.score} onClick={() => handleResultClick(r)} />;
                       }
                       return null;
                     })}
@@ -426,12 +471,12 @@ export default function AiSearchPage() {
                     disabled={searchMutation.isPending}
                     data-testid="button-load-more"
                   >
-                    {searchMutation.isPending ? (
+                    {isLoadingMore && searchMutation.isPending ? (
                       <Loader2 className="w-4 h-4 animate-spin mr-1" />
                     ) : (
                       <ChevronDown className="w-4 h-4 mr-1" />
                     )}
-                    Load more results
+                    {isLoadingMore && searchMutation.isPending ? "Loading..." : "Load more results"}
                   </Button>
                 </div>
               </>
@@ -445,7 +490,7 @@ export default function AiSearchPage() {
           </div>
         )}
 
-        {!result && !searchMutation.isPending && !searchMutation.isError && (
+        {!hasSearched && !searchMutation.isPending && !searchMutation.isError && (
           <div className="flex flex-col items-center justify-center py-12 gap-3 text-muted-foreground">
             <Search className="w-10 h-10 opacity-20" />
             <p className="text-sm">Search for topics, speakers, or event types</p>
