@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useCallback } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
 import { Button } from "@/components/ui/button";
@@ -16,6 +16,9 @@ import {
   Building2,
   User,
   ChevronRight,
+  ChevronDown,
+  Filter,
+  X,
 } from "lucide-react";
 import { Link } from "wouter";
 import type { SxswEvent, SpeakerEnrichment } from "@shared/schema";
@@ -33,6 +36,16 @@ interface SearchResponse {
   response: string;
   results: EnrichedResult[];
 }
+
+interface SearchFilters {
+  startDate: string;
+  endDate: string;
+  startTime: string;
+  endTime: string;
+}
+
+const INITIAL_MAX = 15;
+const LOAD_MORE_INCREMENT = 15;
 
 function MatchBadge({ score }: { score: number }) {
   const pct = Math.round(score * 100);
@@ -147,26 +160,54 @@ function CompanyRow({ data, score, onClick }: { data: { company: string; speaker
   );
 }
 
+const emptyFilters: SearchFilters = { startDate: "", endDate: "", startTime: "", endTime: "" };
+
 export default function AiSearchPage() {
   const [searchInput, setSearchInput] = useState("");
+  const [filters, setFilters] = useState<SearchFilters>(emptyFilters);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [currentMax, setCurrentMax] = useState(INITIAL_MAX);
+  const [lastQuery, setLastQuery] = useState("");
   const dialogState = useDialogState();
 
   const searchMutation = useMutation({
-    mutationFn: async (query: string) => {
-      const res = await apiRequest("POST", "/api/ai-search", { query, maxResults: 15 });
+    mutationFn: async ({ query, maxResults, dateFilters }: { query: string; maxResults: number; dateFilters: SearchFilters }) => {
+      const body: any = { query, maxResults };
+      if (dateFilters.startDate) body.startDate = dateFilters.startDate;
+      if (dateFilters.endDate) body.endDate = dateFilters.endDate;
+      if (dateFilters.startTime) body.startTime = dateFilters.startTime;
+      if (dateFilters.endTime) body.endTime = dateFilters.endTime;
+      const res = await apiRequest("POST", "/api/ai-search", body);
       return (await res.json()) as SearchResponse;
     },
   });
 
-  const handleSearch = () => {
-    const trimmed = searchInput.trim();
+  const doSearch = useCallback((query: string, max: number, dateFilters: SearchFilters) => {
+    const trimmed = query.trim();
     if (!trimmed) return;
-    searchMutation.mutate(trimmed);
+    setLastQuery(trimmed);
+    setCurrentMax(max);
+    searchMutation.mutate({ query: trimmed, maxResults: max, dateFilters });
+  }, [searchMutation]);
+
+  const handleSearch = () => {
+    doSearch(searchInput, INITIAL_MAX, filters);
+  };
+
+  const handleLoadMore = () => {
+    const newMax = currentMax + LOAD_MORE_INCREMENT;
+    doSearch(lastQuery, newMax, filters);
   };
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === "Enter") handleSearch();
   };
+
+  const clearFilters = () => {
+    setFilters(emptyFilters);
+  };
+
+  const hasActiveFilters = filters.startDate || filters.endDate || filters.startTime || filters.endTime;
 
   const result = searchMutation.data;
   const results = result?.results || [];
@@ -210,6 +251,15 @@ export default function AiSearchPage() {
             data-testid="input-ai-search"
           />
           <Button
+            variant="outline"
+            size="icon"
+            onClick={() => setFiltersOpen(!filtersOpen)}
+            className={`shrink-0 toggle-elevate ${hasActiveFilters ? "toggle-elevated" : ""}`}
+            data-testid="button-toggle-filters"
+          >
+            <Filter className="w-4 h-4" />
+          </Button>
+          <Button
             onClick={handleSearch}
             disabled={searchMutation.isPending || !searchInput.trim()}
             data-testid="button-ai-search"
@@ -222,6 +272,93 @@ export default function AiSearchPage() {
             Search
           </Button>
         </div>
+
+        {filtersOpen && (
+          <Card className="p-3 space-y-3">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <span className="text-sm font-medium flex items-center gap-1.5">
+                <Filter className="w-3.5 h-3.5" />
+                Date & Time Filters
+              </span>
+              {hasActiveFilters && (
+                <Button variant="ghost" size="sm" onClick={clearFilters} data-testid="button-clear-filters">
+                  <X className="w-3 h-3 mr-1" />
+                  Clear
+                </Button>
+              )}
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <label className="text-xs text-muted-foreground">Start Date</label>
+                <Input
+                  type="date"
+                  value={filters.startDate}
+                  onChange={(e) => setFilters((f) => ({ ...f, startDate: e.target.value }))}
+                  data-testid="input-filter-start-date"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs text-muted-foreground">End Date</label>
+                <Input
+                  type="date"
+                  value={filters.endDate}
+                  onChange={(e) => setFilters((f) => ({ ...f, endDate: e.target.value }))}
+                  data-testid="input-filter-end-date"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs text-muted-foreground">Earliest Time</label>
+                <Input
+                  type="time"
+                  value={filters.startTime}
+                  onChange={(e) => setFilters((f) => ({ ...f, startTime: e.target.value }))}
+                  data-testid="input-filter-start-time"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs text-muted-foreground">Latest Time</label>
+                <Input
+                  type="time"
+                  value={filters.endTime}
+                  onChange={(e) => setFilters((f) => ({ ...f, endTime: e.target.value }))}
+                  data-testid="input-filter-end-time"
+                />
+              </div>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              Filters apply to event results only. Speaker and company results are unaffected.
+            </p>
+          </Card>
+        )}
+
+        {hasActiveFilters && !filtersOpen && (
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="text-xs text-muted-foreground">Active filters:</span>
+            {filters.startDate && (
+              <Badge variant="secondary">
+                From {filters.startDate}
+              </Badge>
+            )}
+            {filters.endDate && (
+              <Badge variant="secondary">
+                Until {filters.endDate}
+              </Badge>
+            )}
+            {filters.startTime && (
+              <Badge variant="secondary">
+                After {filters.startTime}
+              </Badge>
+            )}
+            {filters.endTime && (
+              <Badge variant="secondary">
+                Before {filters.endTime}
+              </Badge>
+            )}
+            <Button variant="ghost" size="sm" onClick={clearFilters} data-testid="button-clear-filters-inline">
+              <X className="w-3 h-3" />
+            </Button>
+          </div>
+        )}
 
         {searchMutation.isPending && (
           <div className="flex items-center justify-center py-8 gap-2">
@@ -281,12 +418,28 @@ export default function AiSearchPage() {
                     })}
                   </div>
                 </Card>
+
+                <div className="flex justify-center pt-2">
+                  <Button
+                    variant="outline"
+                    onClick={handleLoadMore}
+                    disabled={searchMutation.isPending}
+                    data-testid="button-load-more"
+                  >
+                    {searchMutation.isPending ? (
+                      <Loader2 className="w-4 h-4 animate-spin mr-1" />
+                    ) : (
+                      <ChevronDown className="w-4 h-4 mr-1" />
+                    )}
+                    Load more results
+                  </Button>
+                </div>
               </>
             )}
 
             {results.length === 0 && (
               <p className="text-sm text-muted-foreground text-center py-6">
-                No results found. Try a different search term.
+                No results found. Try a different search term{hasActiveFilters ? " or adjust your filters" : ""}.
               </p>
             )}
           </div>
@@ -304,7 +457,7 @@ export default function AiSearchPage() {
                   size="sm"
                   onClick={() => {
                     setSearchInput(suggestion);
-                    searchMutation.mutate(suggestion);
+                    doSearch(suggestion, INITIAL_MAX, filters);
                   }}
                   data-testid={`button-suggestion-${suggestion.substring(0, 15).replace(/\s/g, "-")}`}
                 >

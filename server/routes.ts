@@ -265,7 +265,7 @@ export async function registerRoutes(
 
   app.post("/api/ai-search", async (req, res) => {
     try {
-      const { query, maxResults } = req.body;
+      const { query, maxResults, startDate, endDate, startTime, endTime } = req.body;
       if (!query || typeof query !== "string") {
         return res.status(400).json({ message: "query is required" });
       }
@@ -364,10 +364,64 @@ export async function registerRoutes(
         }
       }
 
+      const hasDateFilter = startDate || endDate || startTime || endTime;
+      const filteredResults = hasDateFilter
+        ? enrichedResults.filter((r) => {
+            if (r.type !== "event" || !r.data) return true;
+            const event = r.data;
+            if (!event.date) return false;
+
+            let eventDateStr = event.date;
+            let parsed = new Date(eventDateStr);
+            if (isNaN(parsed.getTime())) {
+              const match = eventDateStr.match(/(\w+)\s+(\d+),?\s+(\d{4})/);
+              if (match) parsed = new Date(`${match[1]} ${match[2]}, ${match[3]}`);
+            }
+            if (isNaN(parsed.getTime())) return false;
+
+            const eventYmd = parsed.toISOString().slice(0, 10);
+            if (startDate && eventYmd < startDate) return false;
+            if (endDate && eventYmd > endDate) return false;
+
+            if (startTime && event.startTime) {
+              const evTime = event.startTime.replace(/[^0-9:APMapm ]/g, "").trim();
+              const toMin = (t: string) => {
+                const m = t.match(/(\d{1,2}):(\d{2})\s*(AM|PM)?/i);
+                if (!m) return -1;
+                let h = parseInt(m[1]);
+                const min = parseInt(m[2]);
+                if (m[3]?.toUpperCase() === "PM" && h < 12) h += 12;
+                if (m[3]?.toUpperCase() === "AM" && h === 12) h = 0;
+                return h * 60 + min;
+              };
+              const evMin = toMin(evTime);
+              const filterMin = toMin(startTime);
+              if (evMin >= 0 && filterMin >= 0 && evMin < filterMin) return false;
+            }
+            if (endTime && event.startTime) {
+              const evTime = event.startTime.replace(/[^0-9:APMapm ]/g, "").trim();
+              const toMin = (t: string) => {
+                const m = t.match(/(\d{1,2}):(\d{2})\s*(AM|PM)?/i);
+                if (!m) return -1;
+                let h = parseInt(m[1]);
+                const min = parseInt(m[2]);
+                if (m[3]?.toUpperCase() === "PM" && h < 12) h += 12;
+                if (m[3]?.toUpperCase() === "AM" && h === 12) h = 0;
+                return h * 60 + min;
+              };
+              const evMin = toMin(evTime);
+              const filterMin = toMin(endTime);
+              if (evMin >= 0 && filterMin >= 0 && evMin > filterMin) return false;
+            }
+
+            return true;
+          })
+        : enrichedResults;
+
       res.json({
         success: data.success !== false,
         response: data?.result?.response || data?.response || "",
-        results: enrichedResults,
+        results: filteredResults,
       });
     } catch (err: any) {
       console.error("AI Search error:", err);
