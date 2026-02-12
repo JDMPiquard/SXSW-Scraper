@@ -3,20 +3,16 @@ import type { SpeakerEnrichment } from "@shared/schema";
 import { log } from "./index";
 import * as fs from "fs";
 import * as path from "path";
-import { fileURLToPath } from "url";
-
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
 
 const PERPLEXITY_API_URL = "https://api.perplexity.ai/chat/completions";
 
 const SPEAKER_ENRICHMENT_PROMPT = fs.readFileSync(
-  path.join(__dirname, "prompts", "perplexity-speaker-enrichment.txt"),
+  path.join(process.cwd(), "server", "prompts", "perplexity-speaker-enrichment.txt"),
   "utf-8",
 );
 
 const COMPANY_ENRICHMENT_PROMPT = fs.readFileSync(
-  path.join(__dirname, "prompts", "perplexity-company-enrichment.txt"),
+  path.join(process.cwd(), "server", "prompts", "perplexity-company-enrichment.txt"),
   "utf-8",
 );
 

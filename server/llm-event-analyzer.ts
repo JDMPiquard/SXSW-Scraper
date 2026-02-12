@@ -1,11 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import * as fs from "fs";
 import * as path from "path";
-import { fileURLToPath } from "url";
 import { log } from "./index";
-
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
 
 const anthropic = new Anthropic({
   apiKey: process.env.AI_INTEGRATIONS_ANTHROPIC_API_KEY,
@@ -13,12 +9,12 @@ const anthropic = new Anthropic({
 });
 
 const EXTRACTION_PROMPT = fs.readFileSync(
-  path.join(__dirname, "prompts", "unofficial-event-extraction.txt"),
+  path.join(process.cwd(), "server", "prompts", "unofficial-event-extraction.txt"),
   "utf-8",
 );
 
 const TAGGING_PROMPT = fs.readFileSync(
-  path.join(__dirname, "prompts", "unofficial-event-tagging.txt"),
+  path.join(process.cwd(), "server", "prompts", "unofficial-event-tagging.txt"),
   "utf-8",
 );
 
