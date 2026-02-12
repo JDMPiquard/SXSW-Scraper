@@ -415,7 +415,7 @@ export default function Dashboard() {
   const stats = statsQuery.data;
   const r2Status = r2StatusQuery.data;
   const job = jobQuery.data;
-  const isRunning = job?.status === "running" || job?.status === "scraping_details" || job?.status === "running_unofficial";
+  const isRunning = job?.status === "running" || job?.status === "scraping_details" || job?.status === "running_unofficial" || job?.status === "enriching";
 
   const filteredEvents = events.filter((e) => {
     if (filterSource === "official" && e.source === "UNOFFICIAL") return false;
@@ -514,7 +514,9 @@ export default function Dashboard() {
               <div className="flex items-center gap-2">
                 <Loader2 className="w-4 h-4 animate-spin text-primary" />
                 <span className="text-sm font-medium">
-                  {job.status === "running_unofficial"
+                  {job.status === "enriching"
+                    ? "Enriching speakers & companies via Perplexity..."
+                    : job.status === "running_unofficial"
                     ? "Scraping unofficial events from rsvpatx.com..."
                     : job.status === "scraping_details"
                     ? "Scraping event details..."

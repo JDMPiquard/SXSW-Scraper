@@ -516,6 +516,22 @@ async function scrapeAllSources(jobId: string, sourceOnly?: "SXSW" | "EDU") {
     }
   }
 
+  log(
+    `Scraping complete (all sources). ${runningTotals.scraped} events scraped, ${runningTotals.errors} errors.`,
+    "scraper",
+  );
+
+  try {
+    const { autoEnrichAfterScrape } = await import("./auto-enrich");
+    const enrichResult = await autoEnrichAfterScrape(jobId);
+    log(
+      `Auto-enrichment done: ${enrichResult.speakersEnriched} speakers, ${enrichResult.companiesEnriched} companies, ${enrichResult.errors} errors`,
+      "scraper",
+    );
+  } catch (err: any) {
+    log(`Auto-enrichment failed: ${err.message}`, "scraper");
+  }
+
   await storage.updateScrapeJob(jobId, {
     status: "completed",
     scrapedEvents: runningTotals.scraped,
@@ -525,8 +541,4 @@ async function scrapeAllSources(jobId: string, sourceOnly?: "SXSW" | "EDU") {
   });
 
   activeScrapeJobId = null;
-  log(
-    `Scraping complete (all sources). ${runningTotals.scraped} events scraped, ${runningTotals.errors} errors.`,
-    "scraper",
-  );
 }

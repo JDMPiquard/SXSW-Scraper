@@ -30,6 +30,7 @@ Currently targeting SXSW 2026.
 5. Captures speaker bio, entityId, and speakerType from API contributors
 6. SXSW is scraped first; EDU events with the same eventId as an existing SXSW event are skipped to prevent duplicates
 7. Triggering a scrape runs both sources sequentially in a single job
+8. After scraping completes, auto-enrichment runs via Perplexity for all unenriched speakers and companies
 
 **Unofficial scraper** (`server/unofficial-scraper.ts`):
 1. Fetches the rsvpatx.com/rsvp-list page and parses event listings (bullet-pointed entries with RSVP links)

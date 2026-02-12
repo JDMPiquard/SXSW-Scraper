@@ -991,6 +991,22 @@ async function scrapeUnofficialEvents(jobId: string, limit?: number) {
     }
   }
 
+  log(
+    `Unofficial scraping complete. ${runningTotals.scraped} events saved, ${runningTotals.errors} errors.`,
+    "unofficial",
+  );
+
+  try {
+    const { autoEnrichAfterScrape } = await import("./auto-enrich");
+    const enrichResult = await autoEnrichAfterScrape(jobId);
+    log(
+      `Auto-enrichment done: ${enrichResult.speakersEnriched} speakers, ${enrichResult.companiesEnriched} companies, ${enrichResult.errors} errors`,
+      "unofficial",
+    );
+  } catch (err: any) {
+    log(`Auto-enrichment failed: ${err.message}`, "unofficial");
+  }
+
   await storage.updateScrapeJob(jobId, {
     status: "completed",
     scrapedEvents: runningTotals.scraped,
@@ -1000,8 +1016,4 @@ async function scrapeUnofficialEvents(jobId: string, limit?: number) {
   });
 
   activeUnofficialJobId = null;
-  log(
-    `Unofficial scraping complete. ${runningTotals.scraped} events saved, ${runningTotals.errors} errors.`,
-    "unofficial",
-  );
 }
