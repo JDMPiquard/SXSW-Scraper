@@ -304,8 +304,71 @@ export async function registerRoutes(
         });
       }
 
-      const data = await cfResponse.json();
-      res.json(data);
+      const data = await cfResponse.json() as any;
+
+      const enrichedResults: any[] = [];
+      const items = data?.result?.data || [];
+
+      const sortedItems = [...items].sort((a: any, b: any) => (b.score || 0) - (a.score || 0));
+
+      for (const item of sortedItems) {
+        const filename = item.filename || "";
+        const score = item.score || 0;
+
+        if (filename.startsWith("Events/")) {
+          const eventId = filename.replace("Events/", "").replace(".json", "");
+          const event = await storage.getEventByEventId(eventId);
+          if (event) {
+            enrichedResults.push({ type: "event", score, data: event });
+          } else {
+            enrichedResults.push({ type: "event", score, data: null, filename });
+          }
+        } else if (filename.startsWith("People/")) {
+          const rawName = filename.replace("People/", "").replace(".json", "").replace(/_/g, " ");
+          const events = await storage.getEventsBySpeakerName(rawName);
+          let speakerInfo = null;
+          for (const ev of events) {
+            const match = ev.speakers?.find((s) => s.name === rawName);
+            if (match) { speakerInfo = match; break; }
+          }
+          const enrichment = await storage.getSpeakerEnrichment(rawName, speakerInfo?.company || undefined);
+          enrichedResults.push({
+            type: "person",
+            score,
+            data: {
+              speaker: speakerInfo || { name: rawName },
+              events: events.slice(0, 5),
+              enrichment,
+            },
+          });
+        } else if (filename.startsWith("Companies/")) {
+          const rawName = filename.replace("Companies/", "").replace(".json", "").replace(/_/g, " ");
+          const [speakers, events, enrichments] = await Promise.all([
+            storage.getSpeakersByCompany(rawName),
+            storage.getEventsByCompany(rawName),
+            storage.getCompanyEnrichments(rawName),
+          ]);
+          const bestEnrichment = enrichments.find(e => e.companySummary) || enrichments[0] || null;
+          enrichedResults.push({
+            type: "company",
+            score,
+            data: {
+              company: rawName,
+              speakers: speakers.slice(0, 5),
+              events: events.slice(0, 5),
+              enrichment: bestEnrichment,
+            },
+          });
+        } else {
+          enrichedResults.push({ type: "unknown", score, filename });
+        }
+      }
+
+      res.json({
+        success: data.success,
+        response: data?.result?.response || "",
+        results: enrichedResults,
+      });
     } catch (err: any) {
       console.error("AI Search error:", err);
       res.status(500).json({ message: err.message });
