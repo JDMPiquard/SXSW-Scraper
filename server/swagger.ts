@@ -1,0 +1,598 @@
+import swaggerUi from "swagger-ui-express";
+import type { Express } from "express";
+
+const swaggerDocument = {
+  openapi: "3.0.3",
+  info: {
+    title: "SXSW 2026 Mobile API",
+    version: "1.0.0",
+    description:
+      "REST API for the SXSW 2026 Event Scraper. Provides paginated, filterable access to events, presenters, and AI-powered search across official SXSW, SXSW EDU, and unofficial satellite events.",
+    contact: {
+      name: "SXSW Event Scraper",
+    },
+  },
+  servers: [
+    {
+      url: "/api/mobile",
+      description: "Mobile API base path",
+    },
+  ],
+  tags: [
+    { name: "Events", description: "Browse and search SXSW events" },
+    { name: "Presenters", description: "Browse and search speakers/presenters" },
+    { name: "AI Search", description: "AI-powered natural language search" },
+    { name: "Filters", description: "Available filter options for building UIs" },
+  ],
+  paths: {
+    "/events": {
+      get: {
+        tags: ["Events"],
+        summary: "Search and filter events",
+        description:
+          "Returns a paginated list of SXSW events. Supports full-text search across title, description, and presentedBy fields, plus filtering by track, tag, source, event type, venue, and date range.",
+        parameters: [
+          {
+            name: "search",
+            in: "query",
+            schema: { type: "string" },
+            description: "Full-text search across event title, description, and presentedBy",
+            example: "AI",
+          },
+          {
+            name: "track",
+            in: "query",
+            schema: { type: "string" },
+            description: "Filter by track name (exact match)",
+            example: "Brand & Marketing",
+          },
+          {
+            name: "tag",
+            in: "query",
+            schema: { type: "string" },
+            description: "Filter by tag (matches any tag in the event's tags array)",
+            example: "AI/ML",
+          },
+          {
+            name: "source",
+            in: "query",
+            schema: { type: "string", enum: ["SXSW", "EDU", "UNOFFICIAL"] },
+            description: "Filter by event source",
+          },
+          {
+            name: "eventType",
+            in: "query",
+            schema: { type: "string" },
+            description: "Filter by event type (e.g. Session, Meetup, Party)",
+            example: "Session",
+          },
+          {
+            name: "venue",
+            in: "query",
+            schema: { type: "string" },
+            description: "Filter by venue name (exact match)",
+          },
+          {
+            name: "date",
+            in: "query",
+            schema: { type: "string" },
+            description: "Filter by exact event date string",
+            example: "March 7, 2026",
+          },
+          {
+            name: "startDate",
+            in: "query",
+            schema: { type: "string", format: "date" },
+            description: "Filter events on or after this date (ISO format recommended: YYYY-MM-DD)",
+            example: "2026-03-07",
+          },
+          {
+            name: "endDate",
+            in: "query",
+            schema: { type: "string", format: "date" },
+            description: "Filter events on or before this date (ISO format recommended: YYYY-MM-DD)",
+            example: "2026-03-15",
+          },
+          {
+            name: "page",
+            in: "query",
+            schema: { type: "integer", minimum: 1, default: 1 },
+            description: "Page number (1-indexed)",
+          },
+          {
+            name: "limit",
+            in: "query",
+            schema: { type: "integer", minimum: 1, maximum: 100, default: 20 },
+            description: "Number of results per page (max 100)",
+          },
+        ],
+        responses: {
+          "200": {
+            description: "Paginated list of events",
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/EventsPage" },
+              },
+            },
+          },
+          "500": {
+            description: "Server error",
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/Error" },
+              },
+            },
+          },
+        },
+      },
+    },
+    "/events/{id}": {
+      get: {
+        tags: ["Events"],
+        summary: "Get a single event by ID",
+        description:
+          "Retrieves full details for a single event. Accepts either the internal UUID or the original eventId string.",
+        parameters: [
+          {
+            name: "id",
+            in: "path",
+            required: true,
+            schema: { type: "string" },
+            description: "Internal UUID or original eventId",
+          },
+        ],
+        responses: {
+          "200": {
+            description: "Event details",
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/Event" },
+              },
+            },
+          },
+          "404": {
+            description: "Event not found",
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/Error" },
+              },
+            },
+          },
+          "500": {
+            description: "Server error",
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/Error" },
+              },
+            },
+          },
+        },
+      },
+    },
+    "/presenters": {
+      get: {
+        tags: ["Presenters"],
+        summary: "Search and filter presenters",
+        description:
+          "Returns a paginated list of speakers/presenters extracted from event data. Supports search by name and filtering by company.",
+        parameters: [
+          {
+            name: "search",
+            in: "query",
+            schema: { type: "string" },
+            description: "Search presenter names (case-insensitive partial match)",
+            example: "John",
+          },
+          {
+            name: "company",
+            in: "query",
+            schema: { type: "string" },
+            description: "Filter by company name (case-insensitive partial match)",
+            example: "Google",
+          },
+          {
+            name: "page",
+            in: "query",
+            schema: { type: "integer", minimum: 1, default: 1 },
+            description: "Page number (1-indexed)",
+          },
+          {
+            name: "limit",
+            in: "query",
+            schema: { type: "integer", minimum: 1, maximum: 100, default: 20 },
+            description: "Number of results per page (max 100)",
+          },
+        ],
+        responses: {
+          "200": {
+            description: "Paginated list of presenters",
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/PresentersPage" },
+              },
+            },
+          },
+          "500": {
+            description: "Server error",
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/Error" },
+              },
+            },
+          },
+        },
+      },
+    },
+    "/presenters/{name}": {
+      get: {
+        tags: ["Presenters"],
+        summary: "Get presenter details by name",
+        description:
+          "Returns full details for a single presenter including their bio, all events they appear in, and any cached AI enrichment data. The name should be URL-encoded.",
+        parameters: [
+          {
+            name: "name",
+            in: "path",
+            required: true,
+            schema: { type: "string" },
+            description: "Presenter name (URL-encoded)",
+            example: "Jane%20Doe",
+          },
+        ],
+        responses: {
+          "200": {
+            description: "Presenter details with events and enrichment",
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/PresenterDetail" },
+              },
+            },
+          },
+          "404": {
+            description: "Presenter not found",
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/Error" },
+              },
+            },
+          },
+          "500": {
+            description: "Server error",
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/Error" },
+              },
+            },
+          },
+        },
+      },
+    },
+    "/ai-search": {
+      post: {
+        tags: ["AI Search"],
+        summary: "AI-powered natural language search",
+        description:
+          "Performs a natural language search across all SXSW events, people, and companies using Cloudflare AutoRAG. Returns an AI-generated summary plus enriched result objects (events, people, or companies) with relevance scores. Optionally filter by date/time range.",
+        requestBody: {
+          required: true,
+          content: {
+            "application/json": {
+              schema: { $ref: "#/components/schemas/AISearchRequest" },
+              example: {
+                query: "AI and machine learning sessions",
+                maxResults: 10,
+              },
+            },
+          },
+        },
+        responses: {
+          "200": {
+            description: "AI search results with enriched data",
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/AISearchResponse" },
+              },
+            },
+          },
+          "400": {
+            description: "Missing or invalid query / Cloudflare not configured",
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/Error" },
+              },
+            },
+          },
+          "500": {
+            description: "Server error",
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/Error" },
+              },
+            },
+          },
+        },
+      },
+    },
+    "/filters": {
+      get: {
+        tags: ["Filters"],
+        summary: "Get available filter options",
+        description:
+          "Returns the full list of tracks, event types, and sources currently available in the database. Useful for populating filter dropdowns/pickers in a mobile UI.",
+        responses: {
+          "200": {
+            description: "Available filter options",
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/FilterOptions" },
+              },
+            },
+          },
+          "500": {
+            description: "Server error",
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/Error" },
+              },
+            },
+          },
+        },
+      },
+    },
+  },
+  components: {
+    schemas: {
+      Event: {
+        type: "object",
+        properties: {
+          id: { type: "string", format: "uuid", description: "Internal UUID" },
+          eventId: { type: "string", description: "Original event ID from source" },
+          title: { type: "string" },
+          description: { type: "string", nullable: true },
+          date: { type: "string", nullable: true, description: "Event date (e.g. 'March 7, 2026')" },
+          startTime: { type: "string", nullable: true, description: "Start time (e.g. '9:30 AM')" },
+          endTime: { type: "string", nullable: true, description: "End time (e.g. '10:30 AM')" },
+          venue: { type: "string", nullable: true },
+          venueBuilding: { type: "string", nullable: true },
+          venueAddress: { type: "string", nullable: true },
+          venueLat: { type: "string", nullable: true },
+          venueLon: { type: "string", nullable: true },
+          venueUrl: { type: "string", nullable: true },
+          eventType: { type: "string", nullable: true, description: "e.g. Session, Meetup, Party" },
+          eventUrl: { type: "string", description: "URL to event page or RSVP link" },
+          tags: {
+            type: "array",
+            items: { type: "string" },
+            nullable: true,
+            description: "Categorization tags",
+          },
+          tracks: {
+            type: "array",
+            items: { type: "string" },
+            nullable: true,
+            description: "Conference tracks",
+          },
+          speakers: {
+            type: "array",
+            items: { $ref: "#/components/schemas/Speaker" },
+            nullable: true,
+            description: "Speakers/presenters for this event",
+          },
+          imageUrl: { type: "string", nullable: true },
+          presentedBy: { type: "string", nullable: true },
+          source: {
+            type: "string",
+            enum: ["SXSW", "EDU", "UNOFFICIAL"],
+            description: "Event source",
+          },
+          scrapedAt: { type: "string", format: "date-time", nullable: true },
+        },
+      },
+      Speaker: {
+        type: "object",
+        properties: {
+          name: { type: "string" },
+          title: { type: "string", nullable: true, description: "Job title" },
+          company: { type: "string", nullable: true },
+          imageUrl: { type: "string", nullable: true },
+          profileUrl: { type: "string", nullable: true },
+          entityId: { type: "integer", nullable: true },
+          bio: { type: "string", nullable: true },
+          speakerType: { type: "string", nullable: true },
+        },
+      },
+      EventsPage: {
+        type: "object",
+        properties: {
+          events: {
+            type: "array",
+            items: { $ref: "#/components/schemas/Event" },
+          },
+          total: { type: "integer", description: "Total matching events" },
+          page: { type: "integer", description: "Current page number" },
+          limit: { type: "integer", description: "Results per page" },
+          totalPages: { type: "integer", description: "Total number of pages" },
+        },
+      },
+      PresenterSummary: {
+        type: "object",
+        description: "Presenter summary returned in list views",
+        properties: {
+          name: { type: "string" },
+          title: { type: "string", nullable: true },
+          company: { type: "string", nullable: true },
+          imageUrl: { type: "string", nullable: true },
+          eventCount: { type: "integer", description: "Number of events this presenter appears in" },
+        },
+      },
+      PresentersPage: {
+        type: "object",
+        properties: {
+          presenters: {
+            type: "array",
+            items: { $ref: "#/components/schemas/PresenterSummary" },
+          },
+          total: { type: "integer" },
+          page: { type: "integer" },
+          limit: { type: "integer" },
+          totalPages: { type: "integer" },
+        },
+      },
+      SpeakerEnrichment: {
+        type: "object",
+        description: "AI-generated enrichment data for a speaker",
+        properties: {
+          id: { type: "string" },
+          speakerName: { type: "string" },
+          speakerCompany: { type: "string", nullable: true },
+          summary: { type: "string", nullable: true, description: "AI-generated person summary" },
+          companySummary: { type: "string", nullable: true },
+          personLocation: { type: "string", nullable: true },
+          companyLocation: { type: "string", nullable: true },
+          keyInterests: { type: "string", nullable: true, description: "Comma-separated interests" },
+          linkedinUrl: { type: "string", nullable: true },
+          companyWebsite: { type: "string", nullable: true },
+          citations: {
+            type: "array",
+            items: { type: "string" },
+            nullable: true,
+            description: "Source URLs used for enrichment",
+          },
+          enrichedAt: { type: "string", format: "date-time", nullable: true },
+        },
+      },
+      PresenterDetail: {
+        type: "object",
+        properties: {
+          speaker: {
+            $ref: "#/components/schemas/Speaker",
+            description: "Speaker profile info",
+          },
+          events: {
+            type: "array",
+            items: { $ref: "#/components/schemas/Event" },
+            description: "All events this presenter appears in",
+          },
+          enrichment: {
+            oneOf: [{ $ref: "#/components/schemas/SpeakerEnrichment" }, { type: "null" }],
+            description: "Cached AI enrichment data (null if not yet enriched)",
+          },
+        },
+      },
+      AISearchRequest: {
+        type: "object",
+        required: ["query"],
+        properties: {
+          query: { type: "string", description: "Natural language search query" },
+          maxResults: {
+            type: "integer",
+            default: 15,
+            description: "Maximum number of results to return",
+          },
+          startDate: {
+            type: "string",
+            format: "date",
+            description: "Filter events on or after this date (YYYY-MM-DD)",
+          },
+          endDate: {
+            type: "string",
+            format: "date",
+            description: "Filter events on or before this date (YYYY-MM-DD)",
+          },
+          startTime: {
+            type: "string",
+            description: "Filter events starting at or after this time (e.g. '9:00 AM')",
+          },
+          endTime: {
+            type: "string",
+            description: "Filter events starting at or before this time (e.g. '5:00 PM')",
+          },
+        },
+      },
+      AISearchResult: {
+        type: "object",
+        properties: {
+          type: {
+            type: "string",
+            enum: ["event", "person", "company"],
+            description: "Result type",
+          },
+          score: { type: "number", description: "Relevance score (higher is better)" },
+          data: {
+            type: "object",
+            description:
+              "Result data. Structure varies by type: Event object for 'event', { speaker, events, enrichment } for 'person', { company, speakers, events, enrichment } for 'company'",
+          },
+        },
+      },
+      AISearchResponse: {
+        type: "object",
+        properties: {
+          success: { type: "boolean" },
+          response: { type: "string", description: "AI-generated summary of the search results" },
+          results: {
+            type: "array",
+            items: { $ref: "#/components/schemas/AISearchResult" },
+          },
+        },
+      },
+      TrackCount: {
+        type: "object",
+        properties: {
+          track: { type: "string" },
+          eventCount: { type: "integer" },
+        },
+      },
+      EventTypeCount: {
+        type: "object",
+        properties: {
+          eventType: { type: "string" },
+          eventCount: { type: "integer" },
+        },
+      },
+      FilterOptions: {
+        type: "object",
+        properties: {
+          tracks: {
+            type: "array",
+            items: { $ref: "#/components/schemas/TrackCount" },
+            description: "Available tracks with event counts",
+          },
+          eventTypes: {
+            type: "array",
+            items: { $ref: "#/components/schemas/EventTypeCount" },
+            description: "Available event types with event counts",
+          },
+          sources: {
+            type: "array",
+            items: { type: "string", enum: ["SXSW", "EDU", "UNOFFICIAL"] },
+            description: "Available event sources",
+          },
+        },
+      },
+      Error: {
+        type: "object",
+        properties: {
+          message: { type: "string", description: "Error description" },
+        },
+      },
+    },
+  },
+};
+
+export function setupSwagger(app: Express): void {
+  app.use(
+    "/api/docs",
+    swaggerUi.serve,
+    swaggerUi.setup(swaggerDocument, {
+      customSiteTitle: "SXSW 2026 Mobile API Docs",
+      customCss: ".swagger-ui .topbar { display: none }",
+      swaggerOptions: {
+        persistAuthorization: true,
+        docExpansion: "list",
+        filter: true,
+        tryItOutEnabled: true,
+      },
+    }),
+  );
+}

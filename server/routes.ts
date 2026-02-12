@@ -6,11 +6,13 @@ import { startUnofficialScraping, isUnofficialScrapingActive } from "./unofficia
 import { uploadAllToR2, uploadAllEventsToR2, uploadAllPeopleToR2, uploadAllCompaniesToR2, isR2Configured, getLastSyncResult } from "./r2";
 import { enrichSpeaker, enrichCompany, isPerplexityConfigured } from "./perplexity";
 import { registerMobileRoutes } from "./mobile-routes";
+import { setupSwagger } from "./swagger";
 
 export async function registerRoutes(
   httpServer: Server,
   app: Express,
 ): Promise<Server> {
+  setupSwagger(app);
   app.get("/api/events", async (_req, res) => {
     try {
       const events = await storage.getAllEvents();
