@@ -11,19 +11,15 @@ import {
   MapPin,
   Clock,
   Users,
-  Tag,
   Loader2,
   ArrowLeft,
-  Sparkles,
-  ExternalLink,
   Building2,
   User,
-  Briefcase,
-  Globe,
-  Linkedin,
+  ChevronRight,
 } from "lucide-react";
 import { Link } from "wouter";
 import type { SxswEvent, SpeakerEnrichment } from "@shared/schema";
+import { useDialogState, DialogStack, formatVenueDisplay } from "@/components/event-dialogs";
 
 interface EnrichedResult {
   type: "event" | "person" | "company" | "unknown";
@@ -32,7 +28,7 @@ interface EnrichedResult {
   data: any;
 }
 
-interface AiSearchResponse {
+interface SearchResponse {
   success: boolean;
   response: string;
   results: EnrichedResult[];
@@ -42,273 +38,123 @@ function MatchBadge({ score }: { score: number }) {
   const pct = Math.round(score * 100);
   return (
     <Badge variant="secondary" className="shrink-0 tabular-nums">
-      {pct}% match
+      {pct}%
     </Badge>
   );
 }
 
-function EventCard({ event, score }: { event: SxswEvent; score: number }) {
-  const venueDisplay = event.venueBuilding && event.venue && event.venueBuilding !== event.venue
-    ? `${event.venueBuilding} - ${event.venue}`
-    : event.venueBuilding || event.venue || "";
+function EventRow({ event, score, onClick }: { event: SxswEvent; score: number; onClick: () => void }) {
+  const venueDisplay = formatVenueDisplay(event);
 
   return (
-    <Card className="p-4" data-testid={`card-event-${event.eventId}`}>
-      <div className="space-y-3">
-        <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-2 flex-wrap mb-1">
-              <Calendar className="w-4 h-4 text-muted-foreground shrink-0" />
-              <h3 className="text-base font-semibold leading-tight" data-testid="text-search-result-title">{event.title}</h3>
-              {event.source && (
-                <Badge variant={event.source === "UNOFFICIAL" ? "outline" : "secondary"}>
-                  {event.source}
-                </Badge>
-              )}
-            </div>
-            {event.eventType && (
-              <span className="text-xs text-muted-foreground ml-6">{event.eventType}</span>
-            )}
-          </div>
-          <MatchBadge score={score} />
-        </div>
-
-        {event.description && (
-          <p className="text-sm text-muted-foreground line-clamp-2">{event.description}</p>
-        )}
-
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted-foreground">
-          {event.date && (
-            <span className="inline-flex items-center gap-1">
-              <Calendar className="w-3.5 h-3.5" />
-              {event.date}
-            </span>
+    <div
+      className="flex items-center gap-3 p-3 rounded-md hover-elevate cursor-pointer"
+      onClick={onClick}
+      data-testid={`card-event-${event.eventId}`}
+    >
+      <Calendar className="w-4 h-4 text-muted-foreground shrink-0" />
+      <div className="flex-1 min-w-0">
+        <div className="flex items-center gap-2 flex-wrap">
+          <span className="text-sm font-medium truncate" data-testid="text-search-result-title">{event.title}</span>
+          {event.source === "UNOFFICIAL" && (
+            <Badge variant="outline" className="text-xs">Unofficial</Badge>
           )}
+        </div>
+        <div className="flex items-center gap-3 text-xs text-muted-foreground mt-0.5 flex-wrap">
+          {event.date && <span>{event.date}</span>}
           {event.startTime && (
-            <span className="inline-flex items-center gap-1">
-              <Clock className="w-3.5 h-3.5" />
-              {event.startTime}{event.endTime ? ` - ${event.endTime}` : ""}
+            <span className="inline-flex items-center gap-0.5">
+              <Clock className="w-3 h-3" />
+              {event.startTime}
             </span>
           )}
           {venueDisplay && (
-            <span className="inline-flex items-center gap-1">
-              <MapPin className="w-3.5 h-3.5" />
+            <span className="inline-flex items-center gap-0.5 truncate">
+              <MapPin className="w-3 h-3 shrink-0" />
               {venueDisplay}
             </span>
           )}
+          {event.speakers && event.speakers.length > 0 && (
+            <span className="inline-flex items-center gap-0.5">
+              <Users className="w-3 h-3" />
+              {event.speakers.length}
+            </span>
+          )}
         </div>
-
-        {event.speakers && event.speakers.length > 0 && (
-          <div className="flex items-center gap-1 flex-wrap">
-            <Users className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
-            {event.speakers.slice(0, 4).map((s, i) => (
-              <span key={i} className="text-sm">
-                {s.name}{s.company ? ` (${s.company})` : ""}
-                {i < Math.min(event.speakers!.length, 4) - 1 ? "," : ""}
-              </span>
-            ))}
-            {event.speakers.length > 4 && (
-              <span className="text-sm text-muted-foreground">+{event.speakers.length - 4} more</span>
-            )}
-          </div>
-        )}
-
-        {event.tracks && event.tracks.length > 0 && (
-          <div className="flex items-center gap-1 flex-wrap">
-            <Tag className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
-            {event.tracks.map((t, i) => (
-              <Badge key={i} variant="secondary">{t}</Badge>
-            ))}
-          </div>
-        )}
-
-        {event.eventUrl && (
-          <a
-            href={event.eventUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="text-sm text-primary inline-flex items-center gap-1 hover:underline underline-offset-2"
-            data-testid="link-event-url"
-          >
-            {event.source === "UNOFFICIAL" ? "View RSVP page" : "View on SXSW"}
-            <ExternalLink className="w-3 h-3" />
-          </a>
-        )}
       </div>
-    </Card>
+      <MatchBadge score={score} />
+      <ChevronRight className="w-4 h-4 text-muted-foreground shrink-0" />
+    </div>
   );
 }
 
-function PersonCard({ data, score }: { data: { speaker: any; events: SxswEvent[]; enrichment: SpeakerEnrichment | null }; score: number }) {
-  const { speaker, events, enrichment } = data;
+function PersonRow({ data, score, onClick }: { data: { speaker: any; events: SxswEvent[]; enrichment: SpeakerEnrichment | null }; score: number; onClick: () => void }) {
+  const { speaker, events } = data;
 
   return (
-    <Card className="p-4" data-testid={`card-person-${speaker.name}`}>
-      <div className="space-y-3">
-        <div className="flex items-start justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0 flex-1">
-            {speaker.imageUrl ? (
-              <img src={speaker.imageUrl} alt={speaker.name} className="w-10 h-10 rounded-full object-cover shrink-0" />
-            ) : (
-              <div className="w-10 h-10 rounded-full bg-muted flex items-center justify-center shrink-0">
-                <User className="w-5 h-5 text-muted-foreground" />
-              </div>
-            )}
-            <div className="min-w-0">
-              <div className="flex items-center gap-2 flex-wrap">
-                <User className="w-4 h-4 text-muted-foreground shrink-0" />
-                <h3 className="text-base font-semibold leading-tight">{speaker.name}</h3>
-                <Badge variant="outline">Person</Badge>
-              </div>
-              {(speaker.title || speaker.company) && (
-                <p className="text-sm text-muted-foreground mt-0.5">
-                  {speaker.title}{speaker.title && speaker.company ? " at " : ""}{speaker.company}
-                </p>
-              )}
-            </div>
-          </div>
-          <MatchBadge score={score} />
+    <div
+      className="flex items-center gap-3 p-3 rounded-md hover-elevate cursor-pointer"
+      onClick={onClick}
+      data-testid={`card-person-${speaker.name}`}
+    >
+      {speaker.imageUrl ? (
+        <img src={speaker.imageUrl} alt={speaker.name} className="w-8 h-8 rounded-full object-cover shrink-0" />
+      ) : (
+        <div className="w-8 h-8 rounded-full bg-muted flex items-center justify-center shrink-0">
+          <User className="w-4 h-4 text-muted-foreground" />
         </div>
-
-        {speaker.bio && (
-          <p className="text-sm text-muted-foreground line-clamp-2">{speaker.bio}</p>
-        )}
-
-        {enrichment?.summary && (
-          <div className="text-sm text-muted-foreground border-l-2 border-primary/30 pl-3">
-            <span className="font-medium text-foreground">AI Summary: </span>
-            {enrichment.summary}
-          </div>
-        )}
-
-        {enrichment?.linkedinUrl && (
-          <a
-            href={enrichment.linkedinUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="text-sm text-primary inline-flex items-center gap-1 hover:underline underline-offset-2"
-          >
-            <Linkedin className="w-3.5 h-3.5" />
-            LinkedIn Profile
-          </a>
-        )}
-
-        {events.length > 0 && (
-          <div>
-            <p className="text-xs font-medium text-muted-foreground mb-1.5">
-              Speaking at {events.length} event{events.length > 1 ? "s" : ""}:
-            </p>
-            <div className="space-y-1">
-              {events.slice(0, 3).map((ev) => (
-                <div key={ev.id} className="text-sm flex items-center gap-2">
-                  <Calendar className="w-3 h-3 text-muted-foreground shrink-0" />
-                  <span className="truncate">{ev.title}</span>
-                  {ev.date && <span className="text-xs text-muted-foreground shrink-0">{ev.date}</span>}
-                </div>
-              ))}
-              {events.length > 3 && (
-                <span className="text-xs text-muted-foreground">+{events.length - 3} more events</span>
-              )}
-            </div>
-          </div>
-        )}
+      )}
+      <div className="flex-1 min-w-0">
+        <div className="flex items-center gap-2 flex-wrap">
+          <span className="text-sm font-medium">{speaker.name}</span>
+          <Badge variant="outline" className="text-xs">Person</Badge>
+        </div>
+        <div className="text-xs text-muted-foreground mt-0.5">
+          {speaker.title}{speaker.title && speaker.company ? " at " : ""}{speaker.company}
+          {events.length > 0 && <span className="ml-2">{events.length} event{events.length > 1 ? "s" : ""}</span>}
+        </div>
       </div>
-    </Card>
+      <MatchBadge score={score} />
+      <ChevronRight className="w-4 h-4 text-muted-foreground shrink-0" />
+    </div>
   );
 }
 
-function CompanyCard({ data, score }: { data: { company: string; speakers: any[]; events: SxswEvent[]; enrichment: any | null }; score: number }) {
-  const { company, speakers, events, enrichment } = data;
+function CompanyRow({ data, score, onClick }: { data: { company: string; speakers: any[]; events: SxswEvent[]; enrichment: any | null }; score: number; onClick: () => void }) {
+  const { company, speakers, events } = data;
 
   return (
-    <Card className="p-4" data-testid={`card-company-${company}`}>
-      <div className="space-y-3">
-        <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-2 flex-wrap">
-              <Building2 className="w-4 h-4 text-muted-foreground shrink-0" />
-              <h3 className="text-base font-semibold leading-tight">{company}</h3>
-              <Badge variant="outline">Company</Badge>
-            </div>
-          </div>
-          <MatchBadge score={score} />
+    <div
+      className="flex items-center gap-3 p-3 rounded-md hover-elevate cursor-pointer"
+      onClick={onClick}
+      data-testid={`card-company-${company}`}
+    >
+      <Building2 className="w-4 h-4 text-muted-foreground shrink-0" />
+      <div className="flex-1 min-w-0">
+        <div className="flex items-center gap-2 flex-wrap">
+          <span className="text-sm font-medium">{company}</span>
+          <Badge variant="outline" className="text-xs">Company</Badge>
         </div>
-
-        {enrichment?.companySummary && (
-          <p className="text-sm text-muted-foreground line-clamp-2">{enrichment.companySummary}</p>
-        )}
-
-        {enrichment?.companyWebsite && (
-          <a
-            href={enrichment.companyWebsite.startsWith("http") ? enrichment.companyWebsite : `https://${enrichment.companyWebsite}`}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="text-sm text-primary inline-flex items-center gap-1 hover:underline underline-offset-2"
-          >
-            <Globe className="w-3.5 h-3.5" />
-            {enrichment.companyWebsite}
-          </a>
-        )}
-
-        {speakers.length > 0 && (
-          <div>
-            <p className="text-xs font-medium text-muted-foreground mb-1.5">
-              {speakers.length} speaker{speakers.length > 1 ? "s" : ""}:
-            </p>
-            <div className="flex flex-wrap gap-1">
-              {speakers.slice(0, 5).map((s, i) => (
-                <Badge key={i} variant="secondary">{s.name}</Badge>
-              ))}
-              {speakers.length > 5 && (
-                <span className="text-xs text-muted-foreground self-center">+{speakers.length - 5} more</span>
-              )}
-            </div>
-          </div>
-        )}
-
-        {events.length > 0 && (
-          <div>
-            <p className="text-xs font-medium text-muted-foreground mb-1.5">
-              {events.length} event{events.length > 1 ? "s" : ""}:
-            </p>
-            <div className="space-y-1">
-              {events.slice(0, 3).map((ev) => (
-                <div key={ev.id} className="text-sm flex items-center gap-2">
-                  <Calendar className="w-3 h-3 text-muted-foreground shrink-0" />
-                  <span className="truncate">{ev.title}</span>
-                </div>
-              ))}
-              {events.length > 3 && (
-                <span className="text-xs text-muted-foreground">+{events.length - 3} more events</span>
-              )}
-            </div>
-          </div>
-        )}
+        <div className="text-xs text-muted-foreground mt-0.5">
+          {speakers.length > 0 && <span>{speakers.length} speaker{speakers.length > 1 ? "s" : ""}</span>}
+          {speakers.length > 0 && events.length > 0 && <span className="mx-1">&middot;</span>}
+          {events.length > 0 && <span>{events.length} event{events.length > 1 ? "s" : ""}</span>}
+        </div>
       </div>
-    </Card>
+      <MatchBadge score={score} />
+      <ChevronRight className="w-4 h-4 text-muted-foreground shrink-0" />
+    </div>
   );
-}
-
-function ResultCard({ result }: { result: EnrichedResult }) {
-  if (result.type === "event" && result.data) {
-    return <EventCard event={result.data} score={result.score} />;
-  }
-  if (result.type === "person" && result.data) {
-    return <PersonCard data={result.data} score={result.score} />;
-  }
-  if (result.type === "company" && result.data) {
-    return <CompanyCard data={result.data} score={result.score} />;
-  }
-  return null;
 }
 
 export default function AiSearchPage() {
   const [searchInput, setSearchInput] = useState("");
+  const dialogState = useDialogState();
 
   const searchMutation = useMutation({
     mutationFn: async (query: string) => {
       const res = await apiRequest("POST", "/api/ai-search", { query, maxResults: 15 });
-      return (await res.json()) as AiSearchResponse;
+      return (await res.json()) as SearchResponse;
     },
   });
 
@@ -325,9 +171,19 @@ export default function AiSearchPage() {
   const result = searchMutation.data;
   const results = result?.results || [];
 
+  const handleResultClick = (r: EnrichedResult) => {
+    if (r.type === "event" && r.data) {
+      dialogState.handleEventClick(r.data as SxswEvent);
+    } else if (r.type === "person" && r.data?.speaker?.name) {
+      dialogState.handleSpeakerClick(r.data.speaker.name);
+    } else if (r.type === "company" && r.data?.company) {
+      dialogState.handleCompanyClick(r.data.company);
+    }
+  };
+
   return (
     <div className="min-h-screen bg-background">
-      <div className="max-w-4xl mx-auto px-4 py-6 space-y-6">
+      <div className="max-w-3xl mx-auto px-4 py-6 space-y-4">
         <div className="flex items-center gap-3">
           <Link href="/">
             <Button variant="ghost" size="icon" data-testid="button-back-dashboard">
@@ -335,50 +191,47 @@ export default function AiSearchPage() {
             </Button>
           </Link>
           <div>
-            <h1 className="text-2xl font-bold flex items-center gap-2" data-testid="text-page-title">
-              <Sparkles className="w-6 h-6" />
-              AI Event Search
+            <h1 className="text-xl font-semibold" data-testid="text-page-title">
+              Search SXSW 2026
             </h1>
-            <p className="text-sm text-muted-foreground">
-              Ask anything about SXSW 2026 events, speakers, or topics
+            <p className="text-xs text-muted-foreground">
+              Search events, speakers, and companies
             </p>
           </div>
         </div>
 
-        <Card className="p-4">
-          <div className="flex gap-2">
-            <Input
-              value={searchInput}
-              onChange={(e) => setSearchInput(e.target.value)}
-              onKeyDown={handleKeyDown}
-              placeholder="e.g. What AI events are happening on March 10?"
-              className="flex-1"
-              data-testid="input-ai-search"
-            />
-            <Button
-              onClick={handleSearch}
-              disabled={searchMutation.isPending || !searchInput.trim()}
-              data-testid="button-ai-search"
-            >
-              {searchMutation.isPending ? (
-                <Loader2 className="w-4 h-4 animate-spin" />
-              ) : (
-                <Search className="w-4 h-4" />
-              )}
-              Search
-            </Button>
-          </div>
-        </Card>
+        <div className="flex gap-2">
+          <Input
+            value={searchInput}
+            onChange={(e) => setSearchInput(e.target.value)}
+            onKeyDown={handleKeyDown}
+            placeholder="e.g. AI events, music showcases, startup pitches..."
+            className="flex-1"
+            data-testid="input-ai-search"
+          />
+          <Button
+            onClick={handleSearch}
+            disabled={searchMutation.isPending || !searchInput.trim()}
+            data-testid="button-ai-search"
+          >
+            {searchMutation.isPending ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <Search className="w-4 h-4" />
+            )}
+            Search
+          </Button>
+        </div>
 
         {searchMutation.isPending && (
-          <div className="flex flex-col items-center justify-center py-12 gap-3">
-            <Loader2 className="w-8 h-8 animate-spin text-muted-foreground" />
-            <p className="text-sm text-muted-foreground">Searching SXSW events with AI...</p>
+          <div className="flex items-center justify-center py-8 gap-2">
+            <Loader2 className="w-5 h-5 animate-spin text-muted-foreground" />
+            <p className="text-sm text-muted-foreground">Searching...</p>
           </div>
         )}
 
         {searchMutation.isError && (
-          <Card className="p-4 border-destructive">
+          <Card className="p-3 border-destructive">
             <p className="text-sm text-destructive" data-testid="text-search-error">
               Search failed: {searchMutation.error?.message || "Unknown error"}
             </p>
@@ -386,72 +239,65 @@ export default function AiSearchPage() {
         )}
 
         {result && !searchMutation.isPending && (
-          <div className="space-y-4">
-            {result.response && (
-              <Card className="p-5">
-                <div className="flex items-start gap-3">
-                  <Sparkles className="w-5 h-5 text-primary shrink-0 mt-0.5" />
-                  <div className="min-w-0 flex-1">
-                    <h3 className="text-sm font-medium mb-2">AI Summary</h3>
-                    <div className="text-sm text-muted-foreground whitespace-pre-wrap leading-relaxed" data-testid="text-ai-summary">
-                      {result.response}
-                    </div>
-                  </div>
-                </div>
-              </Card>
-            )}
-
+          <div className="space-y-2">
             {results.length > 0 && (
               <>
                 <div className="flex items-center justify-between gap-2 flex-wrap">
-                  <h2 className="text-lg font-semibold" data-testid="text-results-heading">
-                    Results
-                    <span className="text-muted-foreground font-normal ml-1 text-sm">({results.length})</span>
-                  </h2>
+                  <p className="text-sm text-muted-foreground" data-testid="text-results-heading">
+                    {results.length} result{results.length !== 1 ? "s" : ""}
+                  </p>
                   <div className="flex gap-1">
                     {results.some(r => r.type === "event") && (
                       <Badge variant="secondary">
-                        <Calendar className="w-3 h-3 mr-1" />
                         {results.filter(r => r.type === "event").length} Events
                       </Badge>
                     )}
                     {results.some(r => r.type === "person") && (
                       <Badge variant="secondary">
-                        <User className="w-3 h-3 mr-1" />
                         {results.filter(r => r.type === "person").length} People
                       </Badge>
                     )}
                     {results.some(r => r.type === "company") && (
                       <Badge variant="secondary">
-                        <Building2 className="w-3 h-3 mr-1" />
                         {results.filter(r => r.type === "company").length} Companies
                       </Badge>
                     )}
                   </div>
                 </div>
 
-                <div className="space-y-3">
-                  {results.map((r, i) => (
-                    <ResultCard key={i} result={r} />
-                  ))}
-                </div>
+                <Card>
+                  <div className="divide-y">
+                    {results.map((r, i) => {
+                      if (r.type === "event" && r.data) {
+                        return <EventRow key={i} event={r.data} score={r.score} onClick={() => handleResultClick(r)} />;
+                      }
+                      if (r.type === "person" && r.data) {
+                        return <PersonRow key={i} data={r.data} score={r.score} onClick={() => handleResultClick(r)} />;
+                      }
+                      if (r.type === "company" && r.data) {
+                        return <CompanyRow key={i} data={r.data} score={r.score} onClick={() => handleResultClick(r)} />;
+                      }
+                      return null;
+                    })}
+                  </div>
+                </Card>
               </>
             )}
 
-            {results.length === 0 && result.response && (
-              <p className="text-sm text-muted-foreground text-center py-4">
-                No specific records matched, but the AI provided a summary above.
+            {results.length === 0 && (
+              <p className="text-sm text-muted-foreground text-center py-6">
+                No results found. Try a different search term.
               </p>
             )}
           </div>
         )}
 
         {!result && !searchMutation.isPending && !searchMutation.isError && (
-          <div className="flex flex-col items-center justify-center py-16 gap-3 text-muted-foreground">
-            <Search className="w-12 h-12 opacity-30" />
-            <p className="text-sm">Try searching for topics, speakers, or event types</p>
-            <div className="flex flex-wrap justify-center gap-2 mt-2">
-              {["AI and machine learning events", "Music showcases on March 12", "Film screenings at Paramount Theatre", "Startup pitch competitions"].map((suggestion) => (
+          <div className="flex flex-col items-center justify-center py-12 gap-3 text-muted-foreground">
+            <Search className="w-10 h-10 opacity-20" />
+            <p className="text-sm">Search for topics, speakers, or event types</p>
+            <div className="flex flex-wrap justify-center gap-2 mt-1">
+              {["AI and machine learning", "Music showcases", "Film screenings", "Startup pitch"].map((suggestion) => (
                 <Button
                   key={suggestion}
                   variant="outline"
@@ -460,7 +306,7 @@ export default function AiSearchPage() {
                     setSearchInput(suggestion);
                     searchMutation.mutate(suggestion);
                   }}
-                  data-testid={`button-suggestion-${suggestion.substring(0, 20).replace(/\s/g, "-")}`}
+                  data-testid={`button-suggestion-${suggestion.substring(0, 15).replace(/\s/g, "-")}`}
                 >
                   {suggestion}
                 </Button>
@@ -469,6 +315,8 @@ export default function AiSearchPage() {
           </div>
         )}
       </div>
+
+      <DialogStack state={dialogState} />
     </div>
   );
 }

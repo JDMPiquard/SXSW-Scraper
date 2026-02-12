@@ -280,7 +280,7 @@ export async function registerRoutes(
         });
       }
 
-      const searchUrl = `https://api.cloudflare.com/client/v4/accounts/${accountId}/autorag/rags/${autoragName}/ai-search`;
+      const searchUrl = `https://api.cloudflare.com/client/v4/accounts/${accountId}/autorag/rags/${autoragName}/search`;
 
       const cfResponse = await fetch(searchUrl, {
         method: "POST",
@@ -291,7 +291,7 @@ export async function registerRoutes(
         body: JSON.stringify({
           query,
           rewrite_query: true,
-          max_num_results: maxResults || 10,
+          max_num_results: maxResults || 15,
         }),
       });
 
@@ -307,7 +307,7 @@ export async function registerRoutes(
       const data = await cfResponse.json() as any;
 
       const enrichedResults: any[] = [];
-      const items = data?.result?.data || [];
+      const items = data?.result?.data || data?.data || [];
 
       const sortedItems = [...items].sort((a: any, b: any) => (b.score || 0) - (a.score || 0));
 
@@ -365,8 +365,8 @@ export async function registerRoutes(
       }
 
       res.json({
-        success: data.success,
-        response: data?.result?.response || "",
+        success: data.success !== false,
+        response: data?.result?.response || data?.response || "",
         results: enrichedResults,
       });
     } catch (err: any) {
