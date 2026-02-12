@@ -1,5 +1,71 @@
 import type { Express } from "express";
+import type { SxswEvent, SpeakerEnrichment } from "@shared/schema";
 import { storage } from "./storage";
+
+interface EnrichedSpeaker {
+  name: string;
+  title?: string | null;
+  company?: string | null;
+  imageUrl?: string | null;
+  profileUrl?: string | null;
+  entityId?: number | null;
+  bio?: string | null;
+  speakerType?: string | null;
+  enrichment?: SpeakerEnrichment | null;
+}
+
+interface FormattedEvent {
+  id: string;
+  eventId: string;
+  title: string;
+  description: string | null;
+  date: string | null;
+  startTime: string | null;
+  endTime: string | null;
+  venue: string | null;
+  venueBuilding: string | null;
+  venueAddress: string | null;
+  venueLat: string | null;
+  venueLon: string | null;
+  venueUrl: string | null;
+  eventType: string | null;
+  eventUrl: string;
+  tags: string[] | null;
+  tracks: string[] | null;
+  speakers: EnrichedSpeaker[] | null;
+  imageUrl: string | null;
+  presentedBy: string | null;
+  source: string | null;
+  scrapedAt: Date | null;
+}
+
+function formatEvent(event: SxswEvent): FormattedEvent {
+  const { r2Uploaded, r2Key, ...rest } = event;
+  return { ...rest, speakers: rest.speakers as EnrichedSpeaker[] | null };
+}
+
+async function enrichEvent(event: SxswEvent): Promise<FormattedEvent> {
+  const formatted = formatEvent(event);
+
+  if (formatted.speakers && formatted.speakers.length > 0) {
+    const enrichedSpeakers = await Promise.all(
+      formatted.speakers.map(async (speaker) => {
+        const enrichment = await storage.getSpeakerEnrichment(
+          speaker.name,
+          speaker.company || undefined,
+        );
+        return { ...speaker, enrichment: enrichment || null };
+      }),
+    );
+    formatted.speakers = enrichedSpeakers;
+  }
+
+  return formatted;
+}
+
+async function enrichEvents(events: SxswEvent[]): Promise<FormattedEvent[]> {
+  return Promise.all(events.map(enrichEvent));
+}
 
 export function registerMobileRoutes(app: Express): void {
 
@@ -18,7 +84,14 @@ export function registerMobileRoutes(app: Express): void {
         page: req.query.page ? parseInt(req.query.page as string, 10) : undefined,
         limit: req.query.limit ? parseInt(req.query.limit as string, 10) : undefined,
       });
-      res.json(result);
+      const enrichedEvents = await enrichEvents(result.events);
+      res.json({
+        events: enrichedEvents,
+        total: result.total,
+        page: result.page,
+        limit: result.limit,
+        totalPages: result.totalPages,
+      });
     } catch (err: any) {
       res.status(500).json({ message: err.message });
     }
@@ -26,15 +99,15 @@ export function registerMobileRoutes(app: Express): void {
 
   app.get("/api/mobile/events/:id", async (req, res) => {
     try {
-      const event = await storage.getEventById(req.params.id);
+      let event = await storage.getEventById(req.params.id);
       if (!event) {
-        const eventByEventId = await storage.getEventByEventId(req.params.id);
-        if (!eventByEventId) {
+        event = await storage.getEventByEventId(req.params.id);
+        if (!event) {
           return res.status(404).json({ message: "Event not found" });
         }
-        return res.json(eventByEventId);
       }
-      res.json(event);
+      const enriched = await enrichEvent(event);
+      res.json(enriched);
     } catch (err: any) {
       res.status(500).json({ message: err.message });
     }
@@ -60,7 +133,12 @@ export function registerMobileRoutes(app: Express): void {
       if (!result.speaker) {
         return res.status(404).json({ message: "Presenter not found" });
       }
-      res.json(result);
+      const formattedEvents = result.events.map(formatEvent);
+      res.json({
+        speaker: result.speaker,
+        events: formattedEvents,
+        enrichment: result.enrichment,
+      });
     } catch (err: any) {
       res.status(500).json({ message: err.message });
     }
@@ -120,7 +198,8 @@ export function registerMobileRoutes(app: Express): void {
           const eventId = filename.replace("Events/", "").replace(".json", "");
           const event = await storage.getEventByEventId(eventId);
           if (event) {
-            enrichedResults.push({ type: "event", score, data: event });
+            const enriched = await enrichEvent(event);
+            enrichedResults.push({ type: "event", score, data: enriched });
           }
         } else if (filename.startsWith("People/")) {
           const rawName = filename.replace("People/", "").replace(".json", "").replace(/_/g, " ");
@@ -130,7 +209,7 @@ export function registerMobileRoutes(app: Express): void {
             score,
             data: {
               speaker: presenterData.speaker || { name: rawName },
-              events: presenterData.events.slice(0, 5),
+              events: presenterData.events.slice(0, 5).map(formatEvent),
               enrichment: presenterData.enrichment,
             },
           });
@@ -148,7 +227,7 @@ export function registerMobileRoutes(app: Express): void {
             data: {
               company: rawName,
               speakers: speakers.slice(0, 5),
-              events: events.slice(0, 5),
+              events: events.slice(0, 5).map(formatEvent),
               enrichment: bestEnrichment,
             },
           });

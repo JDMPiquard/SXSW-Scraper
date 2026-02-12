@@ -272,7 +272,7 @@ const swaggerDocument = {
         tags: ["AI Search"],
         summary: "AI-powered natural language search",
         description:
-          "Performs a natural language search across all SXSW events, people, and companies using Cloudflare AutoRAG. Returns an AI-generated summary plus enriched result objects (events, people, or companies) with relevance scores. Optionally filter by date/time range.",
+          "Performs a natural language search across all SXSW events, people, and companies using Cloudflare AutoRAG. Returns an AI-generated summary plus fully enriched result objects with relevance scores. Event results include speaker enrichment data (same format as GET /events). Person results include speaker profile, events, and enrichment. Company results include speakers, events, and enrichment. Optionally filter by date/time range.",
         requestBody: {
           required: true,
           content: {
@@ -390,6 +390,7 @@ const swaggerDocument = {
       },
       Speaker: {
         type: "object",
+        description: "Speaker/presenter with optional AI enrichment data. When returned in event objects, each speaker includes cached enrichment if available.",
         properties: {
           name: { type: "string" },
           title: { type: "string", nullable: true, description: "Job title" },
@@ -399,6 +400,10 @@ const swaggerDocument = {
           entityId: { type: "integer", nullable: true },
           bio: { type: "string", nullable: true },
           speakerType: { type: "string", nullable: true },
+          enrichment: {
+            oneOf: [{ $ref: "#/components/schemas/SpeakerEnrichment" }, { type: "null" }],
+            description: "Cached AI enrichment data for this speaker (null if not yet enriched)",
+          },
         },
       },
       EventsPage: {
