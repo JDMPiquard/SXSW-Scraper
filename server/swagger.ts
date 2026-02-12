@@ -586,12 +586,84 @@ const swaggerDocument = {
 };
 
 export function setupSwagger(app: Express): void {
+  app.get("/api/docs/schema.json", (_req, res) => {
+    res.setHeader("Content-Type", "application/json");
+    res.setHeader("Content-Disposition", 'attachment; filename="sxsw-mobile-api-schema.json"');
+    res.json(swaggerDocument);
+  });
+
+  app.get("/api/docs/schema.yaml", (_req, res) => {
+    const toYaml = (obj: any, indent = 0): string => {
+      const pad = "  ".repeat(indent);
+      if (obj === null || obj === undefined) return "null";
+      if (typeof obj === "boolean" || typeof obj === "number") return String(obj);
+      if (typeof obj === "string") {
+        if (obj.includes("\n") || obj.includes('"') || obj.includes(":") || obj.includes("#") || obj.includes("{") || obj.includes("[") || obj === "" || obj === "true" || obj === "false") {
+          return JSON.stringify(obj);
+        }
+        return obj;
+      }
+      if (Array.isArray(obj)) {
+        if (obj.length === 0) return "[]";
+        return obj.map(item => {
+          const val = toYaml(item, indent + 1);
+          if (typeof item === "object" && item !== null) {
+            const lines = val.split("\n");
+            return `${pad}- ${lines[0].trim()}\n${lines.slice(1).map(l => `${pad}  ${l.trim() === "" ? "" : l.trim()}`).filter(l => l.trim() !== "").map(l => `${pad}  ${l.trim()}`).join("\n")}`;
+          }
+          return `${pad}- ${val}`;
+        }).join("\n");
+      }
+      const entries = Object.entries(obj);
+      if (entries.length === 0) return "{}";
+      return entries.map(([key, value]) => {
+        const val = toYaml(value, indent + 1);
+        if (typeof value === "object" && value !== null && !Array.isArray(value) && Object.keys(value).length > 0) {
+          return `${pad}${key}:\n${val}`;
+        }
+        if (Array.isArray(value) && value.length > 0 && typeof value[0] === "object") {
+          return `${pad}${key}:\n${val}`;
+        }
+        if (Array.isArray(value) && value.length > 0) {
+          return `${pad}${key}:\n${val}`;
+        }
+        return `${pad}${key}: ${val}`;
+      }).join("\n");
+    };
+    res.setHeader("Content-Type", "text/yaml");
+    res.setHeader("Content-Disposition", 'attachment; filename="sxsw-mobile-api-schema.yaml"');
+    res.send(toYaml(swaggerDocument));
+  });
+
+  app.get("/api/docs/download-bar.js", (_req, res) => {
+    res.setHeader("Content-Type", "application/javascript");
+    res.send(`
+      (function() {
+        var checkExist = setInterval(function() {
+          var wrapper = document.querySelector('.swagger-ui');
+          if (wrapper && !document.querySelector('.download-schema-bar')) {
+            var bar = document.createElement('div');
+            bar.className = 'download-schema-bar';
+            bar.innerHTML = '<span>Download Schema:</span><a href="/api/docs/schema.json" download="sxsw-mobile-api-schema.json">JSON</a><a href="/api/docs/schema.yaml" download="sxsw-mobile-api-schema.yaml">YAML</a>';
+            wrapper.parentNode.insertBefore(bar, wrapper);
+            clearInterval(checkExist);
+          }
+        }, 200);
+      })();
+    `);
+  });
+
   app.use(
     "/api/docs",
     swaggerUi.serve,
     swaggerUi.setup(swaggerDocument, {
       customSiteTitle: "SXSW 2026 Mobile API Docs",
-      customCss: ".swagger-ui .topbar { display: none }",
+      customCss: `.swagger-ui .topbar { display: none }
+.download-schema-bar { background: #1b1b1b; padding: 10px 20px; display: flex; align-items: center; gap: 12px; justify-content: flex-end; border-bottom: 1px solid #333; }
+.download-schema-bar a { color: #fff; background: #4990e2; padding: 6px 14px; border-radius: 4px; text-decoration: none; font-size: 13px; font-weight: 600; }
+.download-schema-bar a:hover { background: #3a7bd5; }
+.download-schema-bar span { color: #aaa; font-size: 13px; }`,
+      customJs: "/api/docs/download-bar.js",
       swaggerOptions: {
         persistAuthorization: true,
         docExpansion: "list",
