@@ -5,17 +5,27 @@ import * as path from "path";
 import { log } from "./index";
 import { getPostHogClient } from "./posthog";
 
-const phClient = getPostHogClient();
-const anthropic = phClient
-  ? new PostHogAnthropic({
+let _anthropic: OriginalAnthropic | InstanceType<typeof PostHogAnthropic> | null = null;
+
+function getAnthropicClient() {
+  if (_anthropic) return _anthropic;
+  const phClient = getPostHogClient();
+  if (phClient) {
+    _anthropic = new PostHogAnthropic({
       apiKey: process.env.AI_INTEGRATIONS_ANTHROPIC_API_KEY!,
       baseURL: process.env.AI_INTEGRATIONS_ANTHROPIC_BASE_URL,
       posthog: phClient,
-    })
-  : new OriginalAnthropic({
+    });
+    log("Using PostHog-wrapped Anthropic client for LLM event analysis", "unofficial");
+  } else {
+    _anthropic = new OriginalAnthropic({
       apiKey: process.env.AI_INTEGRATIONS_ANTHROPIC_API_KEY,
       baseURL: process.env.AI_INTEGRATIONS_ANTHROPIC_BASE_URL,
     });
+    log("Using standard Anthropic client (PostHog not available)", "unofficial");
+  }
+  return _anthropic;
+}
 
 const EXTRACTION_PROMPT = fs.readFileSync(
   path.join(process.cwd(), "server", "prompts", "unofficial-event-extraction.txt"),
@@ -136,7 +146,8 @@ export async function analyzeEventPage(
   pageContent: string,
 ): Promise<LLMExtractedEvent | null> {
   try {
-    const message = await anthropic.messages.create({
+    const client = getAnthropicClient();
+    const message = await client.messages.create({
       model: "claude-sonnet-4-5",
       max_tokens: 2048,
       messages: [
@@ -145,7 +156,9 @@ export async function analyzeEventPage(
           content: `${EXTRACTION_PROMPT}\n\n--- PAGE CONTENT ---\n${pageContent}`,
         },
       ],
-    });
+      posthogDistinctId: "sxsw-server",
+      posthogProperties: { task: "unofficial_event_extraction" },
+    } as any);
 
     const textBlock = message.content.find((b) => b.type === "text");
     if (!textBlock || textBlock.type !== "text") return null;
@@ -180,7 +193,8 @@ export async function generateEventTags(
       .filter(Boolean)
       .join("\n");
 
-    const message = await anthropic.messages.create({
+    const client = getAnthropicClient();
+    const message = await client.messages.create({
       model: "claude-sonnet-4-5",
       max_tokens: 512,
       messages: [
@@ -189,7 +203,9 @@ export async function generateEventTags(
           content: `${TAGGING_PROMPT}\n\n--- EVENT INFO ---\n${input}`,
         },
       ],
-    });
+      posthogDistinctId: "sxsw-server",
+      posthogProperties: { task: "unofficial_event_tagging" },
+    } as any);
 
     const textBlock = message.content.find((b) => b.type === "text");
     if (!textBlock || textBlock.type !== "text") return ["Unofficial", "SXSW 2026"];

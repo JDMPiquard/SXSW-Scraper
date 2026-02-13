@@ -2,6 +2,7 @@ import type { Express, Request, Response } from "express";
 import Anthropic from "@anthropic-ai/sdk";
 import { chatStorage } from "./storage";
 import { getPostHogClient } from "../../posthog";
+import { v4 as uuidv4 } from "uuid";
 
 const anthropic = new Anthropic({
   apiKey: process.env.AI_INTEGRATIONS_ANTHROPIC_API_KEY,
@@ -106,22 +107,28 @@ export function registerChatRoutes(app: Express): void {
 
       const finalMessage = await stream.finalMessage();
       if (phClient) {
+        const traceId = uuidv4();
         phClient.capture({
-          distinctId: "server",
+          distinctId: "sxsw-server",
           event: "$ai_generation",
           properties: {
             $ai_provider: "anthropic",
             $ai_model: model,
             $ai_input: JSON.stringify(chatMessages),
-            $ai_output: fullResponse,
+            $ai_output_choices: [{ role: "assistant", content: fullResponse }],
             $ai_input_tokens: finalMessage.usage?.input_tokens,
             $ai_output_tokens: finalMessage.usage?.output_tokens,
             $ai_latency: (Date.now() - startTime) / 1000,
             $ai_is_error: false,
+            $ai_trace_id: traceId,
             task: "chat_streaming",
             conversation_id: conversationId,
           },
         });
+        phClient.flush().catch((err: any) => {
+          console.error("[PostHog] Failed to flush chat event:", err.message);
+        });
+        console.log(`[PostHog] Captured chat streaming event (trace: ${traceId})`);
       }
 
       // Save assistant message
@@ -132,17 +139,20 @@ export function registerChatRoutes(app: Express): void {
     } catch (error: any) {
       const phClient = getPostHogClient();
       if (phClient) {
+        const traceId = uuidv4();
         phClient.capture({
-          distinctId: "server",
+          distinctId: "sxsw-server",
           event: "$ai_generation",
           properties: {
             $ai_provider: "anthropic",
             $ai_model: "claude-sonnet-4-5",
             $ai_is_error: true,
             $ai_error: error.message,
+            $ai_trace_id: traceId,
             task: "chat_streaming",
           },
         });
+        phClient.flush().catch(() => {});
       }
       console.error("Error sending message:", error);
       if (res.headersSent) {

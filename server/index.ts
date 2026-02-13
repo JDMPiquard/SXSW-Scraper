@@ -2,6 +2,7 @@ import express, { type Request, Response, NextFunction } from "express";
 import { registerRoutes } from "./routes";
 import { serveStatic } from "./static";
 import { createServer } from "http";
+import { shutdownPostHog } from "./posthog";
 
 const app = express();
 const httpServer = createServer(app);
@@ -100,4 +101,12 @@ app.use((req, res, next) => {
       log(`serving on port ${port}`);
     },
   );
+
+  const gracefulShutdown = async (signal: string) => {
+    log(`${signal} received — flushing PostHog events before exit`);
+    await shutdownPostHog();
+    process.exit(0);
+  };
+  process.on("SIGTERM", () => gracefulShutdown("SIGTERM"));
+  process.on("SIGINT", () => gracefulShutdown("SIGINT"));
 })();

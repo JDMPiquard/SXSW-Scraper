@@ -8,6 +8,7 @@ import { uploadAllToR2, uploadAllEventsToR2, uploadAllPeopleToR2, uploadAllCompa
 import { enrichSpeaker, enrichCompany, isPerplexityConfigured } from "./perplexity";
 import { registerMobileRoutes } from "./mobile-routes";
 import { setupSwagger } from "./swagger";
+import { getPostHogClient } from "./posthog";
 
 async function enrichEventSpeakers(event: SxswEvent) {
   if (!event.speakers || event.speakers.length === 0) return event;
@@ -50,6 +51,34 @@ export async function registerRoutes(
   app: Express,
 ): Promise<Server> {
   setupSwagger(app);
+
+  app.get("/api/posthog/health", async (_req, res) => {
+    const phClient = getPostHogClient();
+    if (!phClient) {
+      return res.json({ status: "disabled", message: "PostHog client not initialized - no API key found" });
+    }
+    try {
+      const traceId = `health-check-${Date.now()}`;
+      phClient.capture({
+        distinctId: "sxsw-server",
+        event: "$ai_generation",
+        properties: {
+          $ai_provider: "health-check",
+          $ai_model: "test",
+          $ai_input: "PostHog health check ping",
+          $ai_output_choices: [{ role: "assistant", content: "pong" }],
+          $ai_latency: 0,
+          $ai_trace_id: traceId,
+          $ai_is_error: false,
+        },
+      });
+      await phClient.flush();
+      res.json({ status: "ok", traceId, message: "Test event captured and flushed" });
+    } catch (err: any) {
+      res.json({ status: "error", message: err.message });
+    }
+  });
+
   app.get("/api/events", async (_req, res) => {
     try {
       const events = await storage.getAllEvents();
