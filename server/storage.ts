@@ -187,10 +187,20 @@ export class DatabaseStorage implements IStorage {
     );
 
     const enrichedPresentersResult = await db.execute(
-      sql`SELECT count(DISTINCT speaker_name)::int as count FROM speaker_enrichments WHERE summary IS NOT NULL AND summary != ''`,
+      sql`SELECT count(DISTINCT se.speaker_name)::int as count
+          FROM speaker_enrichments se
+          WHERE se.summary IS NOT NULL AND se.summary != ''
+          AND se.speaker_name IN (
+            SELECT DISTINCT speaker->>'name' FROM sxsw_events, jsonb_array_elements(speakers::jsonb) AS speaker WHERE speakers IS NOT NULL
+          )`,
     );
     const enrichedCompaniesResult = await db.execute(
-      sql`SELECT count(DISTINCT speaker_company)::int as count FROM speaker_enrichments WHERE company_summary IS NOT NULL AND company_summary != ''`,
+      sql`SELECT count(DISTINCT se.speaker_company)::int as count
+          FROM speaker_enrichments se
+          WHERE se.company_summary IS NOT NULL AND se.company_summary != ''
+          AND se.speaker_company IN (
+            SELECT DISTINCT speaker->>'company' FROM sxsw_events, jsonb_array_elements(speakers::jsonb) AS speaker WHERE speakers IS NOT NULL AND speaker->>'company' IS NOT NULL AND speaker->>'company' != ''
+          )`,
     );
 
     return {
