@@ -38,6 +38,8 @@ export interface IStorage {
     uniqueTypes: number;
     uniquePresenters: number;
     uniqueCompanies: number;
+    enrichedPresenters: number;
+    enrichedCompanies: number;
   }>;
   getAllPresenters(): Promise<{ name: string; title?: string; company?: string; imageUrl?: string; eventCount: number }[]>;
   getAllCompanies(): Promise<{ company: string; speakerCount: number; eventCount: number }[]>;
@@ -184,6 +186,13 @@ export class DatabaseStorage implements IStorage {
       sql`SELECT count(DISTINCT speaker->>'company')::int as count FROM sxsw_events, jsonb_array_elements(speakers::jsonb) AS speaker WHERE speakers IS NOT NULL AND speaker->>'company' IS NOT NULL AND speaker->>'company' != ''`,
     );
 
+    const enrichedPresentersResult = await db.execute(
+      sql`SELECT count(DISTINCT speaker_name)::int as count FROM speaker_enrichments WHERE summary IS NOT NULL AND summary != ''`,
+    );
+    const enrichedCompaniesResult = await db.execute(
+      sql`SELECT count(DISTINCT speaker_company)::int as count FROM speaker_enrichments WHERE company_summary IS NOT NULL AND company_summary != ''`,
+    );
+
     return {
       totalEvents: totalResult[0]?.count || 0,
       uploadedEvents: uploadedResult[0]?.count || 0,
@@ -191,6 +200,8 @@ export class DatabaseStorage implements IStorage {
       uniqueTypes: Number((typesResult as any).rows?.[0]?.count || 0),
       uniquePresenters: Number((presentersResult as any).rows?.[0]?.count || 0),
       uniqueCompanies: Number((companiesResult as any).rows?.[0]?.count || 0),
+      enrichedPresenters: Number((enrichedPresentersResult as any).rows?.[0]?.count || 0),
+      enrichedCompanies: Number((enrichedCompaniesResult as any).rows?.[0]?.count || 0),
     };
   }
 

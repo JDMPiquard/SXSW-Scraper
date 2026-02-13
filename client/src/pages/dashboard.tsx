@@ -335,6 +335,8 @@ export default function Dashboard() {
     uniqueTypes: number;
     uniquePresenters: number;
     uniqueCompanies: number;
+    enrichedPresenters: number;
+    enrichedCompanies: number;
   }>({
     queryKey: ["/api/stats"],
     refetchInterval: 5000,
@@ -604,6 +606,7 @@ export default function Dashboard() {
             icon={Users}
             accent="bg-chart-1"
             onClick={() => { setBrowseType("presenters"); setBrowseOpen(true); }}
+            subtitle={stats ? `${stats.enrichedPresenters} enriched` : undefined}
           />
           <StatCard
             label="Companies"
@@ -611,6 +614,7 @@ export default function Dashboard() {
             icon={Building2}
             accent="bg-chart-5"
             onClick={() => { setBrowseType("companies"); setBrowseOpen(true); }}
+            subtitle={stats ? `${stats.enrichedCompanies} enriched` : undefined}
           />
           <StatCard
             label="Tracks"
