@@ -45,3 +45,4 @@ integrations = ["javascript_anthropic_ai_integrations:2.0.0"]
 
 [userenv.shared]
 R2_BUCKET_NAME = "sxsw-events-2026"
+VITE_POSTHOG_HOST = "https://eu.i.posthog.com"
