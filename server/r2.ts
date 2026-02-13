@@ -45,7 +45,10 @@ function sanitizeFilename(name: string): string {
     .substring(0, 100);
 }
 
-function buildEventDocument(event: SxswEvent): object {
+function buildEventDocument(
+  event: SxswEvent,
+  speakerEnrichments: Map<string, SpeakerEnrichment>,
+): object {
   return {
     id: event.eventId,
     title: event.title,
@@ -64,15 +67,36 @@ function buildEventDocument(event: SxswEvent): object {
     imageUrl: event.imageUrl || "",
     tags: event.tags || [],
     tracks: event.tracks || [],
-    speakers: (event.speakers || []).map((s) => ({
-      name: s.name,
-      title: s.title || "",
-      company: s.company || "",
-      imageUrl: s.imageUrl || "",
-      profileUrl: s.profileUrl || "",
-      bio: s.bio || "",
-      speakerType: s.speakerType || "",
-    })),
+    speakers: (event.speakers || []).map((s) => {
+      const enrichmentKey = `${s.name}|||${s.company || ""}`;
+      const enrichment = speakerEnrichments.get(enrichmentKey);
+      return {
+        name: s.name,
+        title: s.title || "",
+        company: s.company || "",
+        imageUrl: s.imageUrl || "",
+        profileUrl: s.profileUrl || "",
+        bio: s.bio || "",
+        speakerType: s.speakerType || "",
+        entityId: s.entityId || null,
+        personEnrichment: enrichment
+          ? {
+              summary: enrichment.summary || "",
+              personLocation: enrichment.personLocation || "",
+              keyInterests: enrichment.keyInterests || "",
+              linkedinUrl: enrichment.linkedinUrl || "",
+              citations: enrichment.citations || [],
+            }
+          : null,
+        companyEnrichment: enrichment
+          ? {
+              companySummary: enrichment.companySummary || "",
+              companyLocation: enrichment.companyLocation || "",
+              companyWebsite: enrichment.companyWebsite || "",
+            }
+          : null,
+      };
+    }),
     presentedBy: event.presentedBy || "",
     source: event.source || "",
     scrapedAt: event.scrapedAt,
@@ -163,7 +187,20 @@ async function uploadToR2(key: string, data: object): Promise<void> {
 }
 
 export async function uploadEventToR2(event: SxswEvent): Promise<string> {
-  const document = buildEventDocument(event);
+  const enrichmentMap = new Map<string, SpeakerEnrichment>();
+  for (const speaker of event.speakers || []) {
+    try {
+      const enrichment = await storage.getSpeakerEnrichment(
+        speaker.name,
+        speaker.company || undefined,
+      );
+      if (enrichment) {
+        enrichmentMap.set(`${speaker.name}|||${speaker.company || ""}`, enrichment);
+      }
+    } catch {
+    }
+  }
+  const document = buildEventDocument(event, enrichmentMap);
   const key = `Events/${sanitizeFilename(event.eventId)}.json`;
   await uploadToR2(key, document);
   return key;
