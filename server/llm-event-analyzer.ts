@@ -41,6 +41,7 @@ export interface LLMExtractedEvent {
   title: string | null;
   description: string | null;
   date: string | null;
+  dates: string[] | null;
   startTime: string | null;
   endTime: string | null;
   venue: string | null;

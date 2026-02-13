@@ -145,6 +145,7 @@ interface ScrapedEvent {
   title: string;
   description?: string;
   date?: string;
+  dates?: string[];
   time?: string;
   startTime?: string;
   endTime?: string;
@@ -476,7 +477,12 @@ function mergeLlmData(event: Partial<ScrapedEvent>, llm: LLMExtractedEvent): voi
   if (llm.description && (!event.description || llm.description.length > (event.description?.length || 0))) {
     event.description = llm.description;
   }
-  if (llm.date) event.date = llm.date;
+  if (llm.dates && llm.dates.length > 0) {
+    event.dates = llm.dates;
+    if (!event.date) event.date = llm.dates[0];
+  } else if (llm.date) {
+    event.date = llm.date;
+  }
   if (llm.startTime) event.startTime = llm.startTime;
   if (llm.endTime) event.endTime = llm.endTime;
   if (llm.venue) event.location = llm.venue;
@@ -667,8 +673,10 @@ function formatTimeStr(timeStr?: string): string | undefined {
   }
 }
 
-function scrapedToInsertEvent(scraped: ScrapedEvent): InsertSxswEvent {
-  const eventId = `unofficial-${Buffer.from(scraped.rsvpUrl + scraped.title).toString("base64url").slice(0, 40)}`;
+function scrapedToInsertEvent(scraped: ScrapedEvent, dateOverride?: string): InsertSxswEvent {
+  const baseId = Buffer.from(scraped.rsvpUrl + scraped.title).toString("base64url").slice(0, 40);
+  const dateSuffix = dateOverride ? `-${dateOverride.replace(/-/g, "")}` : "";
+  const eventId = `unofficial-${baseId}${dateSuffix}`;
 
   let tags: string[];
   if (scraped.tags && scraped.tags.length > 0) {
@@ -728,12 +736,14 @@ function scrapedToInsertEvent(scraped: ScrapedEvent): InsertSxswEvent {
     });
   }
 
+  const effectiveDate = dateOverride || scraped.date;
+
   return {
     id: randomUUID(),
     eventId,
     title: scraped.title,
     description: description || undefined,
-    date: formatDateStr(scraped.date),
+    date: formatDateStr(effectiveDate),
     startTime: formatTimeStr(scraped.startTime || scraped.time),
     endTime: formatTimeStr(scraped.endTime),
     venue: venue || undefined,
@@ -753,6 +763,25 @@ function scrapedToInsertEvent(scraped: ScrapedEvent): InsertSxswEvent {
     r2Key: undefined,
     source: "UNOFFICIAL",
   };
+}
+
+function expandMultiDayEvents(events: ScrapedEvent[]): { event: ScrapedEvent; dateOverride?: string }[] {
+  const expanded: { event: ScrapedEvent; dateOverride?: string }[] = [];
+
+  for (const event of events) {
+    if (event.dates && event.dates.length > 1) {
+      for (const date of event.dates) {
+        expanded.push({ event, dateOverride: date });
+      }
+    } else {
+      if (event.dates && event.dates.length === 1 && !event.date) {
+        event.date = event.dates[0];
+      }
+      expanded.push({ event });
+    }
+  }
+
+  return expanded;
 }
 
 async function getEventListings(): Promise<RawListing[]> {
@@ -935,8 +964,10 @@ async function scrapeUnofficialEvents(jobId: string, limit?: number) {
 
         const scraped = await scrapeEventDetails(listing);
 
+        const expanded = expandMultiDayEvents(scraped);
+
         let savedCount = 0;
-        for (const event of scraped) {
+        for (const { event, dateOverride } of expanded) {
           cleanEvent(event);
 
           if (!event.rsvpUrl) {
@@ -944,10 +975,14 @@ async function scrapeUnofficialEvents(jobId: string, limit?: number) {
             continue;
           }
 
-          const insertEvent = scrapedToInsertEvent(event);
+          const insertEvent = scrapedToInsertEvent(event, dateOverride);
 
           if (existingIds.has(insertEvent.eventId)) {
             continue;
+          }
+
+          if (dateOverride && expanded.length > 1) {
+            log(`    Multi-day: ${event.title} -> ${formatDateStr(dateOverride)}`, "unofficial");
           }
 
           await storage.upsertEvent(insertEvent);

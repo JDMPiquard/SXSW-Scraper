@@ -15,9 +15,9 @@ Return a JSON object with these fields (use null for any field you cannot determ
 {
   "title": "Full event title",
   "description": "A comprehensive 2-4 sentence description of the event, what attendees can expect, who it's for",
-  "date": "YYYY-MM-DD format, e.g. 2026-03-10",
-  "startTime": "HH:MM in 24-hour format, e.g. 14:00",
-  "endTime": "HH:MM in 24-hour format, e.g. 18:00",
+  "dates": ["Array of YYYY-MM-DD strings for EACH day the event occurs, e.g. ['2026-03-07', '2026-03-08', '2026-03-09']. For single-day events use an array with one element. For multi-day events, list EVERY individual date."],
+  "startTime": "HH:MM in 24-hour format, e.g. 14:00 (daily start time, usually the same each day)",
+  "endTime": "HH:MM in 24-hour format, e.g. 18:00 (daily end time, usually the same each day)",
   "venue": "Venue/location name only (e.g. 'The LINE Hotel')",
   "venueAddress": "Full street address if available",
   "organizer": "Organization or person hosting the event",
@@ -27,6 +27,13 @@ Return a JSON object with these fields (use null for any field you cannot determ
   "price": "Free, or price amount like '$25', or 'Varies'",
   "imageUrl": "URL of the main event image if found in the content"
 }
+
+MULTI-DAY EVENT HANDLING:
+- Many SXSW events run across multiple days (e.g. "Fast Company House March 7-9" or "Tennessee House Day 1, Day 2, Day 3")
+- If a page mentions a date range like "March 7-9" or "March 7-15", list EVERY date: ["2026-03-07", "2026-03-08", "2026-03-09"]
+- If the title says "Day 1", "Day 2" etc., try to determine the actual dates from context
+- If the event clearly runs multiple days but specific dates aren't clear, use the full SXSW range March 7-15 if it seems like it runs the whole time, or make your best estimate
+- For single-day events, still use an array: ["2026-03-10"]
 
 TAGGING GUIDELINES:
 - Always include "Unofficial" and "SXSW 2026" as tags
