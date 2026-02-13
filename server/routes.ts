@@ -3,7 +3,7 @@ import { createServer, type Server } from "http";
 import { storage } from "./storage";
 import type { SxswEvent, SpeakerInfo } from "@shared/schema";
 import { startScraping, isScrapingActive } from "./scraper";
-import { startUnofficialScraping, isUnofficialScrapingActive } from "./unofficial-scraper";
+import { startUnofficialScraping, isUnofficialScrapingActive, cancelUnofficialScraping } from "./unofficial-scraper";
 import { uploadAllToR2, uploadAllEventsToR2, uploadAllPeopleToR2, uploadAllCompaniesToR2, isR2Configured, getLastSyncResult } from "./r2";
 import { enrichSpeaker, enrichCompany, isPerplexityConfigured } from "./perplexity";
 import { registerMobileRoutes } from "./mobile-routes";
@@ -153,6 +153,19 @@ export async function registerRoutes(
       }
       const jobId = await startScraping(sourceOnly);
       res.json({ jobId, message: `Scraping started${sourceOnly ? ` (${sourceOnly} only)` : ""}` });
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  app.post("/api/scrape/cancel-unofficial", async (req, res) => {
+    try {
+      const cancelled = await cancelUnofficialScraping();
+      if (cancelled) {
+        res.json({ message: "Unofficial scraping cancelled" });
+      } else {
+        res.status(404).json({ message: "No unofficial scraping job is currently running" });
+      }
     } catch (err: any) {
       res.status(500).json({ message: err.message });
     }

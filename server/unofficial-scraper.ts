@@ -882,6 +882,7 @@ async function getEventListings(): Promise<RawListing[]> {
 }
 
 let activeUnofficialJobId: string | null = null;
+let cancelUnofficialRequested = false;
 
 export async function isUnofficialScrapingActive(): Promise<boolean> {
   if (!activeUnofficialJobId) return false;
@@ -889,10 +890,26 @@ export async function isUnofficialScrapingActive(): Promise<boolean> {
   return job?.status === "running_unofficial";
 }
 
+export async function cancelUnofficialScraping(): Promise<boolean> {
+  if (!activeUnofficialJobId) return false;
+  cancelUnofficialRequested = true;
+  log("Cancellation requested for unofficial scraping job.", "unofficial");
+  const jobId = activeUnofficialJobId;
+  await storage.updateScrapeJob(jobId, {
+    status: "cancelled",
+    completedAt: new Date(),
+    errorMessages: ["Cancelled by user"],
+  });
+  activeUnofficialJobId = null;
+  return true;
+}
+
 export async function startUnofficialScraping(limit?: number): Promise<string> {
   if (await isUnofficialScrapingActive()) {
     throw new Error("An unofficial scraping job is already running");
   }
+
+  cancelUnofficialRequested = false;
 
   const job = await storage.createScrapeJob({
     status: "running_unofficial",
@@ -973,6 +990,12 @@ async function scrapeUnofficialEvents(jobId: string, limit?: number) {
   const existingIds = new Set(await storage.getAllEventIds());
 
   for (let i = 0; i < listings.length; i += BATCH_SIZE) {
+    if (cancelUnofficialRequested) {
+      log("Unofficial scraping cancelled by user.", "unofficial");
+      activeUnofficialJobId = null;
+      return;
+    }
+
     const batch = listings.slice(i, i + BATCH_SIZE);
 
     const promises = batch.map(async (listing) => {
