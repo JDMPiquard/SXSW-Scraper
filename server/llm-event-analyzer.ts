@@ -219,7 +219,6 @@ export async function generateEventTags(
 
     const tags = JSON.parse(jsonText) as string[];
     const cleaned = tags
-      .map((t) => t.replace(/SXSW 2025/gi, "SXSW 2026"))
       .filter((t) => t.length > 0);
 
     if (!cleaned.includes("Unofficial")) cleaned.unshift("Unofficial");

@@ -6,34 +6,36 @@ Given the raw text content of a web page, extract as much structured event infor
 
 IMPORTANT CONTEXT:
 - These are SXSW 2026 satellite/unofficial events in Austin, TX
-- SXSW 2026 runs March 7-15, 2026
-- Even if the page says "SXSW 2025", the event is actually for SXSW 2026 (pages may not have updated their copy yet)
-- All dates should be interpreted as March 2026 unless clearly for a different month/year
+- SXSW 2026 runs March 12-18, 2026
+- SXSW EDU 2026 runs March 9-12, 2026
+- Extract the actual dates shown on the page as-is. Do NOT change or rewrite years.
+- If the page shows dates in March 2025, those are for SXSW 2025 (a past event). Extract them as 2025 dates.
+- If the page shows dates in March 2026, those are for SXSW 2026. Extract them as 2026 dates.
 
 Return a JSON object with these fields (use null for any field you cannot determine):
 
 {
   "title": "Full event title",
   "description": "A comprehensive 2-4 sentence description of the event, what attendees can expect, who it's for",
-  "dates": ["Array of YYYY-MM-DD strings for EACH day the event occurs, e.g. ['2026-03-07', '2026-03-08', '2026-03-09']. For single-day events use an array with one element. For multi-day events, list EVERY individual date."],
+  "dates": ["Array of YYYY-MM-DD strings for EACH day the event occurs. For single-day events use an array with one element. For multi-day events, list EVERY individual date."],
   "startTime": "HH:MM in 24-hour format, e.g. 14:00 (daily start time, usually the same each day)",
   "endTime": "HH:MM in 24-hour format, e.g. 18:00 (daily end time, usually the same each day)",
   "venue": "Venue/location name only (e.g. 'The LINE Hotel')",
   "venueAddress": "Full street address if available",
   "organizer": "Organization or person hosting the event",
   "eventType": "One of: Networking / Happy Hour, Panel / Discussion, Workshop, Music / Performance, Party, Summit / Conference, Activation / Pop-Up, Film / Screening, Wellness, Dining Event, Pitch / Demo, Expo / Showcase, Keynote / Presentation, Award Ceremony, Unofficial Event",
-  "tags": ["Array of relevant tags - include topics, themes, industries, audience types. Do NOT include 'SXSW 2025'. Use 'SXSW 2026' instead."],
+  "tags": ["Array of relevant tags - include topics, themes, industries, audience types."],
   "speakers": [{"name": "Speaker Name", "title": "Their Title", "company": "Their Company"}],
   "price": "Free, or price amount like '$25', or 'Varies'",
   "imageUrl": "URL of the main event image if found in the content"
 }
 
 MULTI-DAY EVENT HANDLING:
-- Many SXSW events run across multiple days (e.g. "Fast Company House March 7-9" or "Tennessee House Day 1, Day 2, Day 3")
-- If a page mentions a date range like "March 7-9" or "March 7-15", list EVERY date: ["2026-03-07", "2026-03-08", "2026-03-09"]
+- Many SXSW events run across multiple days (e.g. "Fast Company House March 12-14" or "Tennessee House Day 1, Day 2, Day 3")
+- If a page mentions a date range like "March 12-14", list EVERY date: ["2026-03-12", "2026-03-13", "2026-03-14"]
 - If the title says "Day 1", "Day 2" etc., try to determine the actual dates from context
-- If the event clearly runs multiple days but specific dates aren't clear, use the full SXSW range March 7-15 if it seems like it runs the whole time, or make your best estimate
-- For single-day events, still use an array: ["2026-03-10"]
+- If the event clearly runs multiple days but specific dates aren't clear, use the SXSW 2026 range March 12-18 if it seems like it runs the whole time, or make your best estimate
+- For single-day events, still use an array: ["2026-03-14"]
 
 TAGGING GUIDELINES:
 - Always include "Unofficial" and "SXSW 2026" as tags
@@ -42,7 +44,6 @@ TAGGING GUIDELINES:
 - Add format tags: Free, Invite Only, Badge Required, RSVP Required, Open to Public, etc.
 - If the event is by a specific company, add "By: CompanyName"
 - If on a known platform, add "Platform: platformname"
-- Replace any "SXSW 2025" references with "SXSW 2026"
 
 EVENT TYPE CLASSIFICATION:
 - Look at the event structure, activities, format to determine the best type

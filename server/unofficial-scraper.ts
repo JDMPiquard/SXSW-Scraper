@@ -680,7 +680,7 @@ function scrapedToInsertEvent(scraped: ScrapedEvent, dateOverride?: string): Ins
 
   let tags: string[];
   if (scraped.tags && scraped.tags.length > 0) {
-    tags = scraped.tags.map((t) => t.replace(/SXSW 2025/gi, "SXSW 2026"));
+    tags = [...scraped.tags];
     if (!tags.includes("Unofficial")) tags.unshift("Unofficial");
     if (!tags.includes("SXSW 2026")) tags.splice(1, 0, "SXSW 2026");
   } else {
