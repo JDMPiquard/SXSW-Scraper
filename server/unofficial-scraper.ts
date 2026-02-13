@@ -996,15 +996,20 @@ async function scrapeUnofficialEvents(jobId: string, limit?: number) {
     "unofficial",
   );
 
-  try {
-    const { autoEnrichAfterScrape } = await import("./auto-enrich");
-    const enrichResult = await autoEnrichAfterScrape(jobId);
-    log(
-      `Auto-enrichment done: ${enrichResult.speakersEnriched} speakers, ${enrichResult.companiesEnriched} companies, ${enrichResult.errors} errors`,
-      "unofficial",
-    );
-  } catch (err: any) {
-    log(`Auto-enrichment failed: ${err.message}`, "unofficial");
+  const { FEATURE_FLAGS } = await import("./feature-flags");
+  if (FEATURE_FLAGS.AUTO_ENRICH_ON_SCRAPE) {
+    try {
+      const { autoEnrichAfterScrape } = await import("./auto-enrich");
+      const enrichResult = await autoEnrichAfterScrape(jobId);
+      log(
+        `Auto-enrichment done: ${enrichResult.speakersEnriched} speakers, ${enrichResult.companiesEnriched} companies, ${enrichResult.errors} errors`,
+        "unofficial",
+      );
+    } catch (err: any) {
+      log(`Auto-enrichment failed: ${err.message}`, "unofficial");
+    }
+  } else {
+    log("Auto-enrichment skipped (feature flag AUTO_ENRICH_ON_SCRAPE is disabled)", "unofficial");
   }
 
   await storage.updateScrapeJob(jobId, {

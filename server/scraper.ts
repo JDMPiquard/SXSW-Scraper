@@ -521,15 +521,20 @@ async function scrapeAllSources(jobId: string, sourceOnly?: "SXSW" | "EDU") {
     "scraper",
   );
 
-  try {
-    const { autoEnrichAfterScrape } = await import("./auto-enrich");
-    const enrichResult = await autoEnrichAfterScrape(jobId);
-    log(
-      `Auto-enrichment done: ${enrichResult.speakersEnriched} speakers, ${enrichResult.companiesEnriched} companies, ${enrichResult.errors} errors`,
-      "scraper",
-    );
-  } catch (err: any) {
-    log(`Auto-enrichment failed: ${err.message}`, "scraper");
+  const { FEATURE_FLAGS } = await import("./feature-flags");
+  if (FEATURE_FLAGS.AUTO_ENRICH_ON_SCRAPE) {
+    try {
+      const { autoEnrichAfterScrape } = await import("./auto-enrich");
+      const enrichResult = await autoEnrichAfterScrape(jobId);
+      log(
+        `Auto-enrichment done: ${enrichResult.speakersEnriched} speakers, ${enrichResult.companiesEnriched} companies, ${enrichResult.errors} errors`,
+        "scraper",
+      );
+    } catch (err: any) {
+      log(`Auto-enrichment failed: ${err.message}`, "scraper");
+    }
+  } else {
+    log("Auto-enrichment skipped (feature flag AUTO_ENRICH_ON_SCRAPE is disabled)", "scraper");
   }
 
   await storage.updateScrapeJob(jobId, {
