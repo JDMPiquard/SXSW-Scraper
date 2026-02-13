@@ -37,6 +37,11 @@ const TAGGING_PROMPT = fs.readFileSync(
   "utf-8",
 );
 
+const LISTING_FILTER_PROMPT = fs.readFileSync(
+  path.join(process.cwd(), "server", "prompts", "unofficial-listing-filter.txt"),
+  "utf-8",
+);
+
 export interface LLMExtractedEvent {
   title: string | null;
   description: string | null;
@@ -228,5 +233,66 @@ export async function generateEventTags(
   } catch (err: any) {
     log(`LLM tagging failed: ${err.message}`, "unofficial");
     return ["Unofficial", "SXSW 2026"];
+  }
+}
+
+export interface ListingForFilter {
+  title: string;
+  rsvpUrl: string;
+  date?: string;
+}
+
+export async function filterListingsFor2026(
+  listings: ListingForFilter[],
+): Promise<number[]> {
+  try {
+    const client = getAnthropicClient();
+
+    const batchSize = 100;
+    const allIndices: number[] = [];
+
+    for (let start = 0; start < listings.length; start += batchSize) {
+      const batch = listings.slice(start, start + batchSize);
+
+      const batchInput = batch.map((l, i) => ({
+        index: i,
+        title: l.title,
+        date: l.date || "",
+      }));
+
+      const message = await client.messages.create({
+        model: "claude-sonnet-4-5",
+        max_tokens: 2048,
+        messages: [
+          {
+            role: "user",
+            content: `${LISTING_FILTER_PROMPT}\n\n--- EVENT LISTINGS ---\n${JSON.stringify(batchInput, null, 2)}`,
+          },
+        ],
+        posthogDistinctId: "sxsw-server",
+        posthogProperties: { task: "unofficial_listing_filter" },
+      } as any);
+
+      const textBlock = message.content.find((b) => b.type === "text");
+      if (!textBlock || textBlock.type !== "text") continue;
+
+      let jsonText = textBlock.text.trim();
+      const arrayMatch = jsonText.match(/\[[\s\S]*\]/);
+      if (arrayMatch) {
+        jsonText = arrayMatch[0];
+      }
+
+      const batchLocalIndices = JSON.parse(jsonText) as number[];
+      for (const idx of batchLocalIndices) {
+        if (idx >= 0 && idx < batch.length) {
+          allIndices.push(start + idx);
+        }
+      }
+    }
+
+    return allIndices;
+  } catch (err: any) {
+    log(`LLM listing filter failed: ${err.message}`, "unofficial");
+    return [];
   }
 }

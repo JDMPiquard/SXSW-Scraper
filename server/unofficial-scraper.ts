@@ -6,6 +6,7 @@ import { randomUUID } from "crypto";
 import {
   analyzeEventPage,
   preparePageContent,
+  filterListingsFor2026,
   type LLMExtractedEvent,
 } from "./llm-event-analyzer";
 
@@ -928,7 +929,26 @@ async function scrapeUnofficialEvents(jobId: string, limit?: number) {
   log("Starting unofficial SXSW event scraping from rsvpatx.com...", "unofficial");
 
   let listings = await getEventListings();
-  log(`Found ${listings.length} events on the listing page.`, "unofficial");
+  log(`Found ${listings.length} total events on the listing page.`, "unofficial");
+
+  log("Filtering listings to identify SXSW 2026 events...", "unofficial");
+  const indices2026 = await filterListingsFor2026(listings);
+  if (indices2026.length > 0) {
+    const filtered = indices2026
+      .filter((i) => i >= 0 && i < listings.length)
+      .map((i) => listings[i]);
+    log(`Identified ${filtered.length} events as SXSW 2026 (out of ${listings.length} total).`, "unofficial");
+    listings = filtered;
+  } else {
+    log("LLM filter returned no 2026 events. Aborting scrape.", "unofficial");
+    await storage.updateScrapeJob(jobId, {
+      status: "completed",
+      completedAt: new Date(),
+      errorMessages: ["LLM filter found no 2026 events on the RSVP list page"],
+    });
+    activeUnofficialJobId = null;
+    return;
+  }
 
   if (limit && limit > 0) {
     listings = listings.slice(0, limit);
