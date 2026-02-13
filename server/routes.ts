@@ -1,12 +1,49 @@
 import type { Express } from "express";
 import { createServer, type Server } from "http";
 import { storage } from "./storage";
+import type { SxswEvent, SpeakerInfo } from "@shared/schema";
 import { startScraping, isScrapingActive } from "./scraper";
 import { startUnofficialScraping, isUnofficialScrapingActive } from "./unofficial-scraper";
 import { uploadAllToR2, uploadAllEventsToR2, uploadAllPeopleToR2, uploadAllCompaniesToR2, isR2Configured, getLastSyncResult } from "./r2";
 import { enrichSpeaker, enrichCompany, isPerplexityConfigured } from "./perplexity";
 import { registerMobileRoutes } from "./mobile-routes";
 import { setupSwagger } from "./swagger";
+
+async function enrichEventSpeakers(event: SxswEvent) {
+  if (!event.speakers || event.speakers.length === 0) return event;
+  const enrichedSpeakers = await Promise.all(
+    event.speakers.map(async (speaker) => {
+      try {
+        const enrichment = await storage.getSpeakerEnrichment(
+          speaker.name,
+          speaker.company || undefined,
+        );
+        return {
+          ...speaker,
+          personEnrichment: enrichment
+            ? {
+                summary: enrichment.summary || "",
+                personLocation: enrichment.personLocation || "",
+                keyInterests: enrichment.keyInterests || "",
+                linkedinUrl: enrichment.linkedinUrl || "",
+                citations: enrichment.citations || [],
+              }
+            : null,
+          companyEnrichment: enrichment
+            ? {
+                companySummary: enrichment.companySummary || "",
+                companyLocation: enrichment.companyLocation || "",
+                companyWebsite: enrichment.companyWebsite || "",
+              }
+            : null,
+        };
+      } catch {
+        return speaker;
+      }
+    }),
+  );
+  return { ...event, speakers: enrichedSpeakers };
+}
 
 export async function registerRoutes(
   httpServer: Server,
@@ -16,7 +53,8 @@ export async function registerRoutes(
   app.get("/api/events", async (_req, res) => {
     try {
       const events = await storage.getAllEvents();
-      res.json(events);
+      const enrichedEvents = await Promise.all(events.map(enrichEventSpeakers));
+      res.json(enrichedEvents);
     } catch (err: any) {
       res.status(500).json({ message: err.message });
     }
@@ -28,7 +66,8 @@ export async function registerRoutes(
       if (!event) {
         return res.status(404).json({ message: "Event not found" });
       }
-      res.json(event);
+      const enriched = await enrichEventSpeakers(event);
+      res.json(enriched);
     } catch (err: any) {
       res.status(500).json({ message: err.message });
     }
@@ -97,7 +136,8 @@ export async function registerRoutes(
         return res.status(400).json({ message: "building query parameter required" });
       }
       const events = await storage.getEventsByVenue(building);
-      res.json(events);
+      const enrichedEvents = await Promise.all(events.map(enrichEventSpeakers));
+      res.json(enrichedEvents);
     } catch (err: any) {
       res.status(500).json({ message: err.message });
     }
@@ -119,10 +159,27 @@ export async function registerRoutes(
         }
       }
       const enrichment = await storage.getSpeakerEnrichment(name, speakerInfo?.company || undefined);
+      const enrichedEvents = await Promise.all(events.map(enrichEventSpeakers));
       res.json({
         speaker: speakerInfo,
-        events,
+        events: enrichedEvents,
         enrichment,
+        personEnrichment: enrichment
+          ? {
+              summary: enrichment.summary || "",
+              personLocation: enrichment.personLocation || "",
+              keyInterests: enrichment.keyInterests || "",
+              linkedinUrl: enrichment.linkedinUrl || "",
+              citations: enrichment.citations || [],
+            }
+          : null,
+        companyEnrichment: enrichment
+          ? {
+              companySummary: enrichment.companySummary || "",
+              companyLocation: enrichment.companyLocation || "",
+              companyWebsite: enrichment.companyWebsite || "",
+            }
+          : null,
       });
     } catch (err: any) {
       res.status(500).json({ message: err.message });
@@ -193,11 +250,19 @@ export async function registerRoutes(
         storage.getCompanyEnrichments(company),
       ]);
       const bestEnrichment = enrichments.find(e => e.companySummary) || enrichments[0] || null;
+      const enrichedEvents = await Promise.all(events.map(enrichEventSpeakers));
       res.json({
         company,
         speakers,
-        events,
+        events: enrichedEvents,
         enrichment: bestEnrichment,
+        companyEnrichment: bestEnrichment
+          ? {
+              companySummary: bestEnrichment.companySummary || "",
+              companyLocation: bestEnrichment.companyLocation || "",
+              companyWebsite: bestEnrichment.companyWebsite || "",
+            }
+          : null,
       });
     } catch (err: any) {
       res.status(500).json({ message: err.message });

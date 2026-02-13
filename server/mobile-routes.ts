@@ -12,6 +12,18 @@ interface EnrichedSpeaker {
   bio?: string | null;
   speakerType?: string | null;
   enrichment?: SpeakerEnrichment | null;
+  personEnrichment?: {
+    summary: string;
+    personLocation: string;
+    keyInterests: string;
+    linkedinUrl: string;
+    citations: string[];
+  } | null;
+  companyEnrichment?: {
+    companySummary: string;
+    companyLocation: string;
+    companyWebsite: string;
+  } | null;
 }
 
 interface FormattedEvent {
@@ -54,7 +66,26 @@ async function enrichEvent(event: SxswEvent): Promise<FormattedEvent> {
           speaker.name,
           speaker.company || undefined,
         );
-        return { ...speaker, enrichment: enrichment || null };
+        return {
+          ...speaker,
+          enrichment: enrichment || null,
+          personEnrichment: enrichment
+            ? {
+                summary: enrichment.summary || "",
+                personLocation: enrichment.personLocation || "",
+                keyInterests: enrichment.keyInterests || "",
+                linkedinUrl: enrichment.linkedinUrl || "",
+                citations: enrichment.citations || [],
+              }
+            : null,
+          companyEnrichment: enrichment
+            ? {
+                companySummary: enrichment.companySummary || "",
+                companyLocation: enrichment.companyLocation || "",
+                companyWebsite: enrichment.companyWebsite || "",
+              }
+            : null,
+        };
       }),
     );
     formatted.speakers = enrichedSpeakers;
@@ -134,10 +165,27 @@ export function registerMobileRoutes(app: Express): void {
         return res.status(404).json({ message: "Presenter not found" });
       }
       const formattedEvents = result.events.map(formatEvent);
+      const enrichment = result.enrichment;
       res.json({
         speaker: result.speaker,
         events: formattedEvents,
-        enrichment: result.enrichment,
+        enrichment,
+        personEnrichment: enrichment
+          ? {
+              summary: enrichment.summary || "",
+              personLocation: enrichment.personLocation || "",
+              keyInterests: enrichment.keyInterests || "",
+              linkedinUrl: enrichment.linkedinUrl || "",
+              citations: enrichment.citations || [],
+            }
+          : null,
+        companyEnrichment: enrichment
+          ? {
+              companySummary: enrichment.companySummary || "",
+              companyLocation: enrichment.companyLocation || "",
+              companyWebsite: enrichment.companyWebsite || "",
+            }
+          : null,
       });
     } catch (err: any) {
       res.status(500).json({ message: err.message });
@@ -204,13 +252,30 @@ export function registerMobileRoutes(app: Express): void {
         } else if (filename.startsWith("People/")) {
           const rawName = filename.replace("People/", "").replace(".json", "").replace(/_/g, " ");
           const presenterData = await storage.getPresenterByName(rawName);
+          const pEnrichment = presenterData.enrichment;
           enrichedResults.push({
             type: "person",
             score,
             data: {
               speaker: presenterData.speaker || { name: rawName },
               events: presenterData.events.slice(0, 5).map(formatEvent),
-              enrichment: presenterData.enrichment,
+              enrichment: pEnrichment,
+              personEnrichment: pEnrichment
+                ? {
+                    summary: pEnrichment.summary || "",
+                    personLocation: pEnrichment.personLocation || "",
+                    keyInterests: pEnrichment.keyInterests || "",
+                    linkedinUrl: pEnrichment.linkedinUrl || "",
+                    citations: pEnrichment.citations || [],
+                  }
+                : null,
+              companyEnrichment: pEnrichment
+                ? {
+                    companySummary: pEnrichment.companySummary || "",
+                    companyLocation: pEnrichment.companyLocation || "",
+                    companyWebsite: pEnrichment.companyWebsite || "",
+                  }
+                : null,
             },
           });
         } else if (filename.startsWith("Companies/")) {
@@ -229,6 +294,13 @@ export function registerMobileRoutes(app: Express): void {
               speakers: speakers.slice(0, 5),
               events: events.slice(0, 5).map(formatEvent),
               enrichment: bestEnrichment,
+              companyEnrichment: bestEnrichment
+                ? {
+                    companySummary: bestEnrichment.companySummary || "",
+                    companyLocation: bestEnrichment.companyLocation || "",
+                    companyWebsite: bestEnrichment.companyWebsite || "",
+                  }
+                : null,
             },
           });
         }
