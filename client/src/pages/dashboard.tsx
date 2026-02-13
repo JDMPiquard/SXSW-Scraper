@@ -26,6 +26,7 @@ import {
   Sparkles,
   Building2,
   Globe,
+  Zap,
 } from "lucide-react";
 import type { SxswEvent, ScrapeJob } from "@shared/schema";
 import { useState, useEffect } from "react";
@@ -35,6 +36,8 @@ import {
   DialogContent,
   DialogHeader,
   DialogTitle,
+  DialogDescription,
+  DialogFooter,
 } from "@/components/ui/dialog";
 import { formatVenueDisplay, useDialogState, DialogStack } from "@/components/event-dialogs";
 
@@ -380,6 +383,25 @@ export default function Dashboard() {
     },
   });
 
+  const [enrichModalOpen, setEnrichModalOpen] = useState(false);
+
+  const enrichStatusQuery = useQuery<{ running: boolean }>({
+    queryKey: ["/api/enrich/status"],
+    refetchInterval: 3000,
+  });
+
+  const enrichMutation = useMutation({
+    mutationFn: (limit?: number) => apiRequest("POST", "/api/enrich/auto", limit ? { limit } : {}),
+    onSuccess: () => {
+      toast({ title: "Auto-enrichment started", description: "AI enrichment of speakers and companies is running in the background..." });
+      setEnrichModalOpen(false);
+      queryClient.invalidateQueries({ queryKey: ["/api/enrich/status"] });
+    },
+    onError: (err: Error) => {
+      toast({ title: "Error", description: err.message, variant: "destructive" });
+    },
+  });
+
   const uploadMutation = useMutation({
     mutationFn: async () => {
       const res = await apiRequest("POST", "/api/r2/upload-all");
@@ -484,6 +506,19 @@ export default function Dashboard() {
                   <Globe className="w-4 h-4 mr-2" />
                 )}
                 Unofficial Scrape
+              </Button>
+              <Button
+                variant="outline"
+                onClick={() => setEnrichModalOpen(true)}
+                disabled={enrichStatusQuery.data?.running || enrichMutation.isPending}
+                data-testid="button-auto-enrich"
+              >
+                {enrichStatusQuery.data?.running ? (
+                  <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                ) : (
+                  <Zap className="w-4 h-4 mr-2" />
+                )}
+                {enrichStatusQuery.data?.running ? "Enriching..." : "Auto-Enrich"}
               </Button>
               <Button
                 variant="outline"
@@ -782,6 +817,48 @@ export default function Dashboard() {
       </main>
 
       <DialogStack state={dialogState} />
+
+      <Dialog open={enrichModalOpen} onOpenChange={setEnrichModalOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Auto-Enrich Speakers & Companies</DialogTitle>
+            <DialogDescription>
+              This will use the Perplexity AI to enrich all unenriched speakers and companies with additional details like summaries, locations, and LinkedIn URLs.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="flex flex-col sm:flex-row gap-2">
+            <Button
+              variant="outline"
+              onClick={() => {
+                enrichMutation.mutate(50);
+              }}
+              disabled={enrichMutation.isPending}
+              data-testid="button-enrich-test-50"
+            >
+              {enrichMutation.isPending ? (
+                <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+              ) : (
+                <Zap className="w-4 h-4 mr-2" />
+              )}
+              Test Run (50 items)
+            </Button>
+            <Button
+              onClick={() => {
+                enrichMutation.mutate(undefined);
+              }}
+              disabled={enrichMutation.isPending}
+              data-testid="button-enrich-all"
+            >
+              {enrichMutation.isPending ? (
+                <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+              ) : (
+                <Zap className="w-4 h-4 mr-2" />
+              )}
+              Enrich All
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <BrowseDialog
         browseType={browseType}

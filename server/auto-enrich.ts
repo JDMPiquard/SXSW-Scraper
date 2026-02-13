@@ -9,23 +9,48 @@ async function delay(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+let enrichmentRunning = false;
+
+export function isEnrichmentRunning(): boolean {
+  return enrichmentRunning;
+}
+
 export async function autoEnrichAfterScrape(jobId: string): Promise<{
   speakersEnriched: number;
   companiesEnriched: number;
   errors: number;
 }> {
+  return runAutoEnrich({ jobId });
+}
+
+export async function runAutoEnrich(options?: {
+  jobId?: string;
+  limit?: number;
+}): Promise<{
+  speakersEnriched: number;
+  companiesEnriched: number;
+  totalUnenrichedSpeakers: number;
+  totalUnenrichedCompanies: number;
+  errors: number;
+}> {
   if (!isPerplexityConfigured()) {
     log("Perplexity API not configured — skipping auto-enrichment", "enrichment");
-    return { speakersEnriched: 0, companiesEnriched: 0, errors: 0 };
+    return { speakersEnriched: 0, companiesEnriched: 0, totalUnenrichedSpeakers: 0, totalUnenrichedCompanies: 0, errors: 0 };
   }
 
-  log("Starting auto-enrichment of speakers and companies...", "enrichment");
+  enrichmentRunning = true;
+  const limit = options?.limit;
 
-  await storage.updateScrapeJob(jobId, { status: "enriching" });
+  log(`Starting auto-enrichment of speakers and companies${limit ? ` (limit: ${limit})` : ""}...`, "enrichment");
+
+  if (options?.jobId) {
+    await storage.updateScrapeJob(options.jobId, { status: "enriching" });
+  }
 
   let speakersEnriched = 0;
   let companiesEnriched = 0;
   let errors = 0;
+  let totalProcessed = 0;
 
   const presenters = await storage.getAllPresenters();
   const unenrichedSpeakers: { name: string; company?: string }[] = [];
@@ -37,20 +62,27 @@ export async function autoEnrichAfterScrape(jobId: string): Promise<{
     }
   }
 
-  log(`Found ${unenrichedSpeakers.length} unenriched speakers to process`, "enrichment");
+  const totalUnenrichedSpeakers = unenrichedSpeakers.length;
+  log(`Found ${totalUnenrichedSpeakers} unenriched speakers to process`, "enrichment");
 
   for (let i = 0; i < unenrichedSpeakers.length; i += ENRICHMENT_BATCH_SIZE) {
+    if (limit && totalProcessed >= limit) break;
+
     const batch = unenrichedSpeakers.slice(i, i + ENRICHMENT_BATCH_SIZE);
 
     for (const speaker of batch) {
+      if (limit && totalProcessed >= limit) break;
+
       try {
         await enrichSpeaker(speaker.name, speaker.company);
         speakersEnriched++;
+        totalProcessed++;
         if (speakersEnriched % 10 === 0) {
-          log(`Enriched ${speakersEnriched}/${unenrichedSpeakers.length} speakers`, "enrichment");
+          log(`Enriched ${speakersEnriched}/${totalUnenrichedSpeakers} speakers`, "enrichment");
         }
       } catch (err: any) {
         errors++;
+        totalProcessed++;
         log(`Failed to enrich speaker ${speaker.name}: ${err.message}`, "enrichment");
       }
     }
@@ -73,20 +105,27 @@ export async function autoEnrichAfterScrape(jobId: string): Promise<{
     }
   }
 
-  log(`Found ${unenrichedCompanies.length} unenriched companies to process`, "enrichment");
+  const totalUnenrichedCompanies = unenrichedCompanies.length;
+  log(`Found ${totalUnenrichedCompanies} unenriched companies to process`, "enrichment");
 
   for (let i = 0; i < unenrichedCompanies.length; i += ENRICHMENT_BATCH_SIZE) {
+    if (limit && totalProcessed >= limit) break;
+
     const batch = unenrichedCompanies.slice(i, i + ENRICHMENT_BATCH_SIZE);
 
     for (const comp of batch) {
+      if (limit && totalProcessed >= limit) break;
+
       try {
         await enrichCompany(comp.company);
         companiesEnriched++;
+        totalProcessed++;
         if (companiesEnriched % 10 === 0) {
-          log(`Enriched ${companiesEnriched}/${unenrichedCompanies.length} companies`, "enrichment");
+          log(`Enriched ${companiesEnriched}/${totalUnenrichedCompanies} companies`, "enrichment");
         }
       } catch (err: any) {
         errors++;
+        totalProcessed++;
         log(`Failed to enrich company ${comp.company}: ${err.message}`, "enrichment");
       }
     }
@@ -101,5 +140,7 @@ export async function autoEnrichAfterScrape(jobId: string): Promise<{
     "enrichment",
   );
 
-  return { speakersEnriched, companiesEnriched, errors };
+  enrichmentRunning = false;
+
+  return { speakersEnriched, companiesEnriched, totalUnenrichedSpeakers, totalUnenrichedCompanies, errors };
 }

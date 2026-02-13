@@ -526,6 +526,34 @@ export async function registerRoutes(
     }
   });
 
+  app.get("/api/enrich/status", async (_req, res) => {
+    try {
+      const { isEnrichmentRunning } = await import("./auto-enrich");
+      res.json({ running: isEnrichmentRunning() });
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  app.post("/api/enrich/auto", async (req, res) => {
+    try {
+      if (!isPerplexityConfigured()) {
+        return res.status(400).json({ message: "Perplexity API key is not configured" });
+      }
+      const { isEnrichmentRunning, runAutoEnrich } = await import("./auto-enrich");
+      if (isEnrichmentRunning()) {
+        return res.status(409).json({ message: "An enrichment job is already running" });
+      }
+      const limit = req.body?.limit ? parseInt(req.body.limit, 10) : undefined;
+      res.json({ message: `Auto-enrichment started${limit ? ` (limit: ${limit})` : ""}`, started: true });
+      runAutoEnrich({ limit }).catch((err) => {
+        console.error("Auto-enrichment failed:", err.message);
+      });
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
   registerMobileRoutes(app);
 
   app.post("/api/r2/upload-companies", async (_req, res) => {
