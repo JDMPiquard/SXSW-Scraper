@@ -62,6 +62,9 @@ Currently targeting SXSW 2026.
 - `speaker_enrichments` - Caches Perplexity AI enrichment data per speaker (summary, companySummary, personLocation, companyLocation, keyInterests, linkedinUrl, companyWebsite, citations)
 - `users` - Default user table (unused)
 
+### Feature Flags (`server/feature-flags.ts`)
+- `AUTO_ENRICH_ON_SCRAPE` (default: `true`) - When enabled, AI enrichment of speakers and companies via Perplexity runs automatically after scraping completes. When disabled, scraping skips auto-enrichment but manual enrichment via the UI/API still works.
+
 ### Speaker Enrichment (Perplexity API)
 - Uses "sonar" model with structured prompt requesting: person summary, location, key interests, LinkedIn URL, company summary, company location, company website
 - Results cached in speaker_enrichments table (lookup by name+company)
