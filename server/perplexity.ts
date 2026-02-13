@@ -1,6 +1,7 @@
 import { storage } from "./storage";
 import type { SpeakerEnrichment } from "@shared/schema";
 import { log } from "./index";
+import { capturePerplexityLLMEvent } from "./posthog";
 import * as fs from "fs";
 import * as path from "path";
 
@@ -58,6 +59,12 @@ export async function enrichCompany(
 
   const prompt = COMPANY_ENRICHMENT_PROMPT.replace("{{COMPANY_NAME}}", companyName);
 
+  const promptMessages = [
+    { role: "system", content: "Be precise and concise. Provide factual information about companies." },
+    { role: "user", content: prompt },
+  ];
+  const startTime = Date.now();
+
   try {
     const response = await fetch(PERPLEXITY_API_URL, {
       method: "POST",
@@ -67,16 +74,7 @@ export async function enrichCompany(
       },
       body: JSON.stringify({
         model: "sonar",
-        messages: [
-          {
-            role: "system",
-            content: "Be precise and concise. Provide factual information about companies.",
-          },
-          {
-            role: "user",
-            content: prompt,
-          },
-        ],
+        messages: promptMessages,
         temperature: 0.2,
         top_p: 0.9,
         return_images: false,
@@ -88,12 +86,32 @@ export async function enrichCompany(
 
     if (!response.ok) {
       const errText = await response.text();
-      throw new Error(`Perplexity API error ${response.status}: ${errText}`);
+      const error = `Perplexity API error ${response.status}: ${errText}`;
+      capturePerplexityLLMEvent({
+        model: "sonar",
+        promptMessages,
+        latencyMs: Date.now() - startTime,
+        success: false,
+        error,
+        metadata: { task: "company_enrichment", company: companyName },
+      });
+      throw new Error(error);
     }
 
     const data = await response.json();
     const content = data.choices?.[0]?.message?.content || "";
     const citations = data.citations || [];
+
+    capturePerplexityLLMEvent({
+      model: "sonar",
+      promptMessages,
+      responseContent: content,
+      inputTokens: data.usage?.prompt_tokens,
+      outputTokens: data.usage?.completion_tokens,
+      latencyMs: Date.now() - startTime,
+      success: true,
+      metadata: { task: "company_enrichment", company: companyName },
+    });
 
     const cleanMarkdown = (text: string) =>
       text.replace(/\*\*/g, "").replace(/\[\d+\]/g, "").replace(/#{1,4}\s*/g, "").replace(/\n{3,}/g, "\n\n").trim();
@@ -152,6 +170,16 @@ export async function enrichCompany(
     log(`Enriched company: ${companyName}`, "perplexity");
     return enrichment;
   } catch (err: any) {
+    if (!err.message?.startsWith("Perplexity API error")) {
+      capturePerplexityLLMEvent({
+        model: "sonar",
+        promptMessages,
+        latencyMs: Date.now() - startTime,
+        success: false,
+        error: err.message,
+        metadata: { task: "company_enrichment", company: companyName },
+      });
+    }
     log(`Perplexity company enrichment failed for ${companyName}: ${err.message}`, "perplexity");
     throw err;
   }
@@ -177,6 +205,12 @@ export async function enrichSpeaker(
     .replace("{{SPEAKER_NAME}}", speakerName)
     .replace("{{COMPANY_CONTEXT}}", companyContext);
 
+  const promptMessages = [
+    { role: "system", content: "Be precise and concise. Provide factual information about people and companies." },
+    { role: "user", content: prompt },
+  ];
+  const startTime = Date.now();
+
   try {
     const response = await fetch(PERPLEXITY_API_URL, {
       method: "POST",
@@ -186,16 +220,7 @@ export async function enrichSpeaker(
       },
       body: JSON.stringify({
         model: "sonar",
-        messages: [
-          {
-            role: "system",
-            content: "Be precise and concise. Provide factual information about people and companies.",
-          },
-          {
-            role: "user",
-            content: prompt,
-          },
-        ],
+        messages: promptMessages,
         temperature: 0.2,
         top_p: 0.9,
         return_images: false,
@@ -207,12 +232,32 @@ export async function enrichSpeaker(
 
     if (!response.ok) {
       const errText = await response.text();
-      throw new Error(`Perplexity API error ${response.status}: ${errText}`);
+      const error = `Perplexity API error ${response.status}: ${errText}`;
+      capturePerplexityLLMEvent({
+        model: "sonar",
+        promptMessages,
+        latencyMs: Date.now() - startTime,
+        success: false,
+        error,
+        metadata: { task: "speaker_enrichment", speaker: speakerName, company: speakerCompany },
+      });
+      throw new Error(error);
     }
 
     const data = await response.json();
     const content = data.choices?.[0]?.message?.content || "";
     const citations = data.citations || [];
+
+    capturePerplexityLLMEvent({
+      model: "sonar",
+      promptMessages,
+      responseContent: content,
+      inputTokens: data.usage?.prompt_tokens,
+      outputTokens: data.usage?.completion_tokens,
+      latencyMs: Date.now() - startTime,
+      success: true,
+      metadata: { task: "speaker_enrichment", speaker: speakerName, company: speakerCompany },
+    });
 
     const cleanMarkdown = (text: string) =>
       text.replace(/\*\*/g, "").replace(/\[\d+\]/g, "").replace(/#{1,4}\s*/g, "").replace(/\n{3,}/g, "\n\n").trim();
@@ -272,6 +317,16 @@ export async function enrichSpeaker(
     log(`Enriched speaker: ${speakerName}`, "perplexity");
     return enrichment;
   } catch (err: any) {
+    if (!err.message?.startsWith("Perplexity API error")) {
+      capturePerplexityLLMEvent({
+        model: "sonar",
+        promptMessages,
+        latencyMs: Date.now() - startTime,
+        success: false,
+        error: err.message,
+        metadata: { task: "speaker_enrichment", speaker: speakerName, company: speakerCompany },
+      });
+    }
     log(`Perplexity enrichment failed for ${speakerName}: ${err.message}`, "perplexity");
     throw err;
   }

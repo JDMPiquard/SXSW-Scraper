@@ -1,12 +1,21 @@
-import Anthropic from "@anthropic-ai/sdk";
+import OriginalAnthropic from "@anthropic-ai/sdk";
+import { Anthropic as PostHogAnthropic } from "@posthog/ai";
 import * as fs from "fs";
 import * as path from "path";
 import { log } from "./index";
+import { getPostHogClient } from "./posthog";
 
-const anthropic = new Anthropic({
-  apiKey: process.env.AI_INTEGRATIONS_ANTHROPIC_API_KEY,
-  baseURL: process.env.AI_INTEGRATIONS_ANTHROPIC_BASE_URL,
-});
+const phClient = getPostHogClient();
+const anthropic = phClient
+  ? new PostHogAnthropic({
+      apiKey: process.env.AI_INTEGRATIONS_ANTHROPIC_API_KEY!,
+      baseURL: process.env.AI_INTEGRATIONS_ANTHROPIC_BASE_URL,
+      posthog: phClient,
+    })
+  : new OriginalAnthropic({
+      apiKey: process.env.AI_INTEGRATIONS_ANTHROPIC_API_KEY,
+      baseURL: process.env.AI_INTEGRATIONS_ANTHROPIC_BASE_URL,
+    });
 
 const EXTRACTION_PROMPT = fs.readFileSync(
   path.join(process.cwd(), "server", "prompts", "unofficial-event-extraction.txt"),

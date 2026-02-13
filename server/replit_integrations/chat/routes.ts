@@ -1,6 +1,7 @@
 import type { Express, Request, Response } from "express";
 import Anthropic from "@anthropic-ai/sdk";
 import { chatStorage } from "./storage";
+import { getPostHogClient } from "../../posthog";
 
 const anthropic = new Anthropic({
   apiKey: process.env.AI_INTEGRATIONS_ANTHROPIC_API_KEY,
@@ -80,9 +81,13 @@ export function registerChatRoutes(app: Express): void {
       res.setHeader("Cache-Control", "no-cache");
       res.setHeader("Connection", "keep-alive");
 
+      const model = "claude-sonnet-4-5";
+      const startTime = Date.now();
+      const phClient = getPostHogClient();
+
       // Stream response from Anthropic
       const stream = anthropic.messages.stream({
-        model: "claude-sonnet-4-5",
+        model,
         max_tokens: 2048,
         messages: chatMessages,
       });
@@ -99,14 +104,47 @@ export function registerChatRoutes(app: Express): void {
         }
       }
 
+      const finalMessage = await stream.finalMessage();
+      if (phClient) {
+        phClient.capture({
+          distinctId: "server",
+          event: "$ai_generation",
+          properties: {
+            $ai_provider: "anthropic",
+            $ai_model: model,
+            $ai_input: JSON.stringify(chatMessages),
+            $ai_output: fullResponse,
+            $ai_input_tokens: finalMessage.usage?.input_tokens,
+            $ai_output_tokens: finalMessage.usage?.output_tokens,
+            $ai_latency: (Date.now() - startTime) / 1000,
+            $ai_is_error: false,
+            task: "chat_streaming",
+            conversation_id: conversationId,
+          },
+        });
+      }
+
       // Save assistant message
       await chatStorage.createMessage(conversationId, "assistant", fullResponse);
 
       res.write(`data: ${JSON.stringify({ done: true })}\n\n`);
       res.end();
-    } catch (error) {
+    } catch (error: any) {
+      const phClient = getPostHogClient();
+      if (phClient) {
+        phClient.capture({
+          distinctId: "server",
+          event: "$ai_generation",
+          properties: {
+            $ai_provider: "anthropic",
+            $ai_model: "claude-sonnet-4-5",
+            $ai_is_error: true,
+            $ai_error: error.message,
+            task: "chat_streaming",
+          },
+        });
+      }
       console.error("Error sending message:", error);
-      // Check if headers already sent (SSE streaming started)
       if (res.headersSent) {
         res.write(`data: ${JSON.stringify({ error: "Failed to send message" })}\n\n`);
         res.end();
