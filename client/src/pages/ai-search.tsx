@@ -1,10 +1,14 @@
 import { useState, useCallback } from "react";
-import { useMutation } from "@tanstack/react-query";
+import { useQuery, useMutation } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
+import { Checkbox } from "@/components/ui/checkbox";
+import { ScrollArea } from "@/components/ui/scroll-area";
 import {
   Search,
   Calendar,
@@ -13,39 +17,48 @@ import {
   Users,
   Loader2,
   ArrowLeft,
-  Building2,
-  User,
   ChevronRight,
-  ChevronDown,
-  Filter,
   X,
+  SlidersHorizontal,
 } from "lucide-react";
 import { Link } from "wouter";
-import type { SxswEvent, SpeakerEnrichment } from "@shared/schema";
+import type { SxswEvent } from "@shared/schema";
 import { useDialogState, DialogStack, formatVenueDisplay } from "@/components/event-dialogs";
 
-interface EnrichedResult {
-  type: "event" | "person" | "company" | "unknown";
+interface QdrantResult {
   score: number;
-  filename?: string;
-  data: any;
+  event: SxswEvent | null;
+  payload?: any;
 }
 
-interface SearchResponse {
+interface QdrantSearchResponse {
   success: boolean;
-  response: string;
-  results: EnrichedResult[];
+  results: QdrantResult[];
 }
 
-interface SearchFilters {
-  startDate: string;
-  endDate: string;
-  startTime: string;
-  endTime: string;
+interface QdrantFilters {
+  tracks: string[];
+  eventTypes: string[];
+  venues: string[];
+  dates: string[];
+  source: string;
 }
 
-const INITIAL_MAX = 15;
-const LOAD_MORE_INCREMENT = 15;
+interface FilterOptions {
+  tracks: string[];
+  eventTypes: string[];
+  venues: string[];
+  dates: string[];
+  sources: string[];
+}
+
+const emptyFilters: QdrantFilters = {
+  tracks: [],
+  eventTypes: [],
+  venues: [],
+  dates: [],
+  source: "",
+};
 
 function MatchBadge({ score }: { score: number }) {
   const pct = Math.round(score * 100);
@@ -69,11 +82,15 @@ function EventRow({ event, score, onClick }: { event: SxswEvent; score: number; 
       <div className="flex-1 min-w-0">
         <div className="flex items-center gap-2 flex-wrap">
           <span className="text-sm font-medium truncate" data-testid="text-search-result-title">{event.title}</span>
+          {event.source === "EDU" && (
+            <Badge variant="outline" className="text-xs">EDU</Badge>
+          )}
           {event.source === "UNOFFICIAL" && (
             <Badge variant="outline" className="text-xs">Unofficial</Badge>
           )}
         </div>
         <div className="flex items-center gap-3 text-xs text-muted-foreground mt-0.5 flex-wrap">
+          {event.eventType && <span>{event.eventType}</span>}
           {event.date && <span>{event.date}</span>}
           {event.startTime && (
             <span className="inline-flex items-center gap-0.5">
@@ -101,168 +118,166 @@ function EventRow({ event, score, onClick }: { event: SxswEvent; score: number; 
   );
 }
 
-function PersonRow({ data, score, onClick }: { data: { speaker: any; events: SxswEvent[]; enrichment: SpeakerEnrichment | null }; score: number; onClick: () => void }) {
-  const { speaker, events } = data;
+function MultiSelectFilter({
+  label,
+  options,
+  selected,
+  onToggle,
+  searchPlaceholder,
+}: {
+  label: string;
+  options: string[];
+  selected: string[];
+  onToggle: (value: string) => void;
+  searchPlaceholder?: string;
+}) {
+  const [open, setOpen] = useState(false);
 
   return (
-    <div
-      className="flex items-center gap-3 p-3 rounded-md hover-elevate cursor-pointer"
-      onClick={onClick}
-      data-testid={`card-person-${speaker.name}`}
-    >
-      {speaker.imageUrl ? (
-        <img src={speaker.imageUrl} alt={speaker.name} className="w-8 h-8 rounded-full object-cover shrink-0" />
-      ) : (
-        <div className="w-8 h-8 rounded-full bg-muted flex items-center justify-center shrink-0">
-          <User className="w-4 h-4 text-muted-foreground" />
-        </div>
-      )}
-      <div className="flex-1 min-w-0">
-        <div className="flex items-center gap-2 flex-wrap">
-          <span className="text-sm font-medium">{speaker.name}</span>
-          <Badge variant="outline" className="text-xs">Person</Badge>
-        </div>
-        <div className="text-xs text-muted-foreground mt-0.5">
-          {speaker.title}{speaker.title && speaker.company ? " at " : ""}{speaker.company}
-          {events.length > 0 && <span className="ml-2">{events.length} event{events.length > 1 ? "s" : ""}</span>}
-        </div>
-      </div>
-      <MatchBadge score={score} />
-      <ChevronRight className="w-4 h-4 text-muted-foreground shrink-0" />
-    </div>
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <Button
+          variant="outline"
+          size="sm"
+          className={`toggle-elevate ${selected.length > 0 ? "toggle-elevated" : ""}`}
+          data-testid={`button-filter-${label.toLowerCase().replace(/\s/g, "-")}`}
+        >
+          {label}
+          {selected.length > 0 && (
+            <Badge variant="secondary" className="ml-1">
+              {selected.length}
+            </Badge>
+          )}
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent className="w-60 p-0" align="start">
+        <Command>
+          <CommandInput placeholder={searchPlaceholder || `Search ${label.toLowerCase()}...`} />
+          <CommandList>
+            <CommandEmpty>No results.</CommandEmpty>
+            <CommandGroup>
+              <ScrollArea className="max-h-56">
+                {options.map((option) => {
+                  const isSelected = selected.includes(option);
+                  return (
+                    <CommandItem
+                      key={option}
+                      value={option}
+                      onSelect={() => onToggle(option)}
+                      data-testid={`filter-option-${option.substring(0, 20).replace(/\s/g, "-")}`}
+                    >
+                      <Checkbox checked={isSelected} className="mr-2 pointer-events-none" />
+                      <span className="truncate text-sm">{option}</span>
+                    </CommandItem>
+                  );
+                })}
+              </ScrollArea>
+            </CommandGroup>
+          </CommandList>
+        </Command>
+      </PopoverContent>
+    </Popover>
   );
 }
 
-function CompanyRow({ data, score, onClick }: { data: { company: string; speakers: any[]; events: SxswEvent[]; enrichment: any | null }; score: number; onClick: () => void }) {
-  const { company, speakers, events } = data;
-
+function SourceFilter({
+  sources,
+  selected,
+  onSelect,
+}: {
+  sources: string[];
+  selected: string;
+  onSelect: (value: string) => void;
+}) {
   return (
-    <div
-      className="flex items-center gap-3 p-3 rounded-md hover-elevate cursor-pointer"
-      onClick={onClick}
-      data-testid={`card-company-${company}`}
-    >
-      <Building2 className="w-4 h-4 text-muted-foreground shrink-0" />
-      <div className="flex-1 min-w-0">
-        <div className="flex items-center gap-2 flex-wrap">
-          <span className="text-sm font-medium">{company}</span>
-          <Badge variant="outline" className="text-xs">Company</Badge>
-        </div>
-        <div className="text-xs text-muted-foreground mt-0.5">
-          {speakers.length > 0 && <span>{speakers.length} speaker{speakers.length > 1 ? "s" : ""}</span>}
-          {speakers.length > 0 && events.length > 0 && <span className="mx-1">&middot;</span>}
-          {events.length > 0 && <span>{events.length} event{events.length > 1 ? "s" : ""}</span>}
-        </div>
-      </div>
-      <MatchBadge score={score} />
-      <ChevronRight className="w-4 h-4 text-muted-foreground shrink-0" />
+    <div className="flex gap-1 flex-wrap">
+      <Button
+        variant="outline"
+        size="sm"
+        className={`toggle-elevate ${selected === "" ? "toggle-elevated" : ""}`}
+        onClick={() => onSelect("")}
+        data-testid="button-source-all"
+      >
+        All
+      </Button>
+      {sources.map((source) => (
+        <Button
+          key={source}
+          variant="outline"
+          size="sm"
+          className={`toggle-elevate ${selected === source ? "toggle-elevated" : ""}`}
+          onClick={() => onSelect(selected === source ? "" : source)}
+          data-testid={`button-source-${source.toLowerCase()}`}
+        >
+          {source}
+        </Button>
+      ))}
     </div>
   );
-}
-
-const emptyFilters: SearchFilters = { startDate: "", endDate: "", startTime: "", endTime: "" };
-
-function getResultKey(r: EnrichedResult): string {
-  if (r.type === "event" && r.data?.eventId) return `event-${r.data.eventId}`;
-  if (r.type === "person" && r.data?.speaker?.name) return `person-${r.data.speaker.name}`;
-  if (r.type === "company" && r.data?.company) return `company-${r.data.company}`;
-  return `${r.type}-${r.filename || "no-file"}-${r.score}`;
-}
-
-function mergeResults(existing: EnrichedResult[], incoming: EnrichedResult[]): EnrichedResult[] {
-  const seen = new Set(existing.map(getResultKey));
-  const merged = [...existing];
-  for (const r of incoming) {
-    const key = getResultKey(r);
-    if (!seen.has(key)) {
-      seen.add(key);
-      merged.push(r);
-    }
-  }
-  return merged;
 }
 
 export default function AiSearchPage() {
   const [searchInput, setSearchInput] = useState("");
-  const [filters, setFilters] = useState<SearchFilters>(emptyFilters);
+  const [filters, setFilters] = useState<QdrantFilters>(emptyFilters);
   const [filtersOpen, setFiltersOpen] = useState(false);
-  const [currentMax, setCurrentMax] = useState(INITIAL_MAX);
-  const [lastQuery, setLastQuery] = useState("");
-  const [accumulatedResults, setAccumulatedResults] = useState<EnrichedResult[]>([]);
   const [hasSearched, setHasSearched] = useState(false);
-  const [isLoadingMore, setIsLoadingMore] = useState(false);
   const dialogState = useDialogState();
 
+  const filterOptionsQuery = useQuery<FilterOptions>({
+    queryKey: ["/api/qdrant/filters"],
+  });
+
+  const filterOptions = filterOptionsQuery.data;
+
   const searchMutation = useMutation({
-    mutationFn: async ({ query, maxResults, dateFilters }: { query: string; maxResults: number; dateFilters: SearchFilters }) => {
-      const body: any = { query, maxResults };
-      if (dateFilters.startDate) body.startDate = dateFilters.startDate;
-      if (dateFilters.endDate) body.endDate = dateFilters.endDate;
-      if (dateFilters.startTime) body.startTime = dateFilters.startTime;
-      if (dateFilters.endTime) body.endTime = dateFilters.endTime;
-      const res = await apiRequest("POST", "/api/ai-search", body);
-      return (await res.json()) as SearchResponse;
-    },
-    onSuccess: (data) => {
-      const incoming = data?.results || [];
-      if (isLoadingMore) {
-        setAccumulatedResults((prev) => mergeResults(prev, incoming));
-      } else {
-        setAccumulatedResults(incoming);
-      }
-      setIsLoadingMore(false);
-    },
-    onError: () => {
-      setIsLoadingMore(false);
+    mutationFn: async ({ query, appliedFilters }: { query: string; appliedFilters: QdrantFilters }) => {
+      const body: any = { query, limit: 30 };
+      if (appliedFilters.tracks.length > 0) body.tracks = appliedFilters.tracks;
+      if (appliedFilters.eventTypes.length > 0) body.eventTypes = appliedFilters.eventTypes;
+      if (appliedFilters.venues.length > 0) body.venues = appliedFilters.venues;
+      if (appliedFilters.dates.length > 0) body.dates = appliedFilters.dates;
+      if (appliedFilters.source) body.source = appliedFilters.source;
+      const res = await apiRequest("POST", "/api/qdrant/search", body);
+      return (await res.json()) as QdrantSearchResponse;
     },
   });
 
   const handleSearch = useCallback(() => {
     const trimmed = searchInput.trim();
     if (!trimmed) return;
-    setLastQuery(trimmed);
-    setCurrentMax(INITIAL_MAX);
-    setIsLoadingMore(false);
     setHasSearched(true);
-    searchMutation.mutate({ query: trimmed, maxResults: INITIAL_MAX, dateFilters: filters });
+    searchMutation.mutate({ query: trimmed, appliedFilters: filters });
   }, [searchInput, filters, searchMutation]);
-
-  const doSearch = useCallback((query: string, max: number, dateFilters: SearchFilters) => {
-    const trimmed = query.trim();
-    if (!trimmed) return;
-    setLastQuery(trimmed);
-    setCurrentMax(max);
-    setIsLoadingMore(false);
-    setHasSearched(true);
-    searchMutation.mutate({ query: trimmed, maxResults: max, dateFilters });
-  }, [searchMutation]);
-
-  const handleLoadMore = () => {
-    const newMax = currentMax + LOAD_MORE_INCREMENT;
-    setCurrentMax(newMax);
-    setIsLoadingMore(true);
-    searchMutation.mutate({ query: lastQuery, maxResults: newMax, dateFilters: filters });
-  };
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === "Enter") handleSearch();
+  };
+
+  const toggleArrayFilter = (key: "tracks" | "eventTypes" | "venues" | "dates", value: string) => {
+    setFilters((prev) => {
+      const arr = prev[key];
+      const next = arr.includes(value) ? arr.filter((v) => v !== value) : [...arr, value];
+      return { ...prev, [key]: next };
+    });
   };
 
   const clearFilters = () => {
     setFilters(emptyFilters);
   };
 
-  const hasActiveFilters = filters.startDate || filters.endDate || filters.startTime || filters.endTime;
+  const activeFilterCount =
+    filters.tracks.length +
+    filters.eventTypes.length +
+    filters.venues.length +
+    filters.dates.length +
+    (filters.source ? 1 : 0);
 
-  const results = accumulatedResults;
+  const results = searchMutation.data?.results || [];
+  const eventResults = results.filter((r) => r.event);
 
-  const handleResultClick = (r: EnrichedResult) => {
-    if (r.type === "event" && r.data) {
-      dialogState.handleEventClick(r.data as SxswEvent);
-    } else if (r.type === "person" && r.data?.speaker?.name) {
-      dialogState.handleSpeakerClick(r.data.speaker.name);
-    } else if (r.type === "company" && r.data?.company) {
-      dialogState.handleCompanyClick(r.data.company);
+  const handleResultClick = (r: QdrantResult) => {
+    if (r.event) {
+      dialogState.handleEventClick(r.event);
     }
   };
 
@@ -280,7 +295,7 @@ export default function AiSearchPage() {
               Search SXSW 2026
             </h1>
             <p className="text-xs text-muted-foreground">
-              Search events, speakers, and companies
+              Semantic search powered by Qdrant
             </p>
           </div>
         </div>
@@ -298,10 +313,10 @@ export default function AiSearchPage() {
             variant="outline"
             size="icon"
             onClick={() => setFiltersOpen(!filtersOpen)}
-            className={`shrink-0 toggle-elevate ${hasActiveFilters ? "toggle-elevated" : ""}`}
+            className={`shrink-0 toggle-elevate ${activeFilterCount > 0 ? "toggle-elevated" : ""}`}
             data-testid="button-toggle-filters"
           >
-            <Filter className="w-4 h-4" />
+            <SlidersHorizontal className="w-4 h-4" />
           </Button>
           <Button
             onClick={handleSearch}
@@ -321,90 +336,139 @@ export default function AiSearchPage() {
           <Card className="p-3 space-y-3">
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <span className="text-sm font-medium flex items-center gap-1.5">
-                <Filter className="w-3.5 h-3.5" />
-                Date & Time Filters
+                <SlidersHorizontal className="w-3.5 h-3.5" />
+                Filters
               </span>
-              {hasActiveFilters && (
+              {activeFilterCount > 0 && (
                 <Button variant="ghost" size="sm" onClick={clearFilters} data-testid="button-clear-filters">
                   <X className="w-3 h-3 mr-1" />
-                  Clear
+                  Clear all
                 </Button>
               )}
             </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1">
-                <label className="text-xs text-muted-foreground">Start Date</label>
-                <Input
-                  type="date"
-                  value={filters.startDate}
-                  onChange={(e) => setFilters((f) => ({ ...f, startDate: e.target.value }))}
-                  data-testid="input-filter-start-date"
-                />
+
+            {filterOptions && (
+              <div className="space-y-3">
+                <div className="space-y-1.5">
+                  <label className="text-xs text-muted-foreground">Source</label>
+                  <SourceFilter
+                    sources={filterOptions.sources}
+                    selected={filters.source}
+                    onSelect={(v) => setFilters((f) => ({ ...f, source: v }))}
+                  />
+                </div>
+
+                <div className="flex gap-2 flex-wrap">
+                  <MultiSelectFilter
+                    label="Track"
+                    options={filterOptions.tracks}
+                    selected={filters.tracks}
+                    onToggle={(v) => toggleArrayFilter("tracks", v)}
+                    searchPlaceholder="Search tracks..."
+                  />
+                  <MultiSelectFilter
+                    label="Event Type"
+                    options={filterOptions.eventTypes}
+                    selected={filters.eventTypes}
+                    onToggle={(v) => toggleArrayFilter("eventTypes", v)}
+                    searchPlaceholder="Search event types..."
+                  />
+                  <MultiSelectFilter
+                    label="Venue"
+                    options={filterOptions.venues}
+                    selected={filters.venues}
+                    onToggle={(v) => toggleArrayFilter("venues", v)}
+                    searchPlaceholder="Search venues..."
+                  />
+                  <MultiSelectFilter
+                    label="Date"
+                    options={filterOptions.dates}
+                    selected={filters.dates}
+                    onToggle={(v) => toggleArrayFilter("dates", v)}
+                    searchPlaceholder="Search dates..."
+                  />
+                </div>
               </div>
-              <div className="space-y-1">
-                <label className="text-xs text-muted-foreground">End Date</label>
-                <Input
-                  type="date"
-                  value={filters.endDate}
-                  onChange={(e) => setFilters((f) => ({ ...f, endDate: e.target.value }))}
-                  data-testid="input-filter-end-date"
-                />
+            )}
+
+            {filterOptionsQuery.isLoading && (
+              <div className="flex items-center gap-2 py-2">
+                <Loader2 className="w-4 h-4 animate-spin text-muted-foreground" />
+                <span className="text-xs text-muted-foreground">Loading filter options...</span>
               </div>
-              <div className="space-y-1">
-                <label className="text-xs text-muted-foreground">Earliest Time</label>
-                <Input
-                  type="time"
-                  value={filters.startTime}
-                  onChange={(e) => setFilters((f) => ({ ...f, startTime: e.target.value }))}
-                  data-testid="input-filter-start-time"
-                />
-              </div>
-              <div className="space-y-1">
-                <label className="text-xs text-muted-foreground">Latest Time</label>
-                <Input
-                  type="time"
-                  value={filters.endTime}
-                  onChange={(e) => setFilters((f) => ({ ...f, endTime: e.target.value }))}
-                  data-testid="input-filter-end-time"
-                />
-              </div>
-            </div>
-            <p className="text-xs text-muted-foreground">
-              Filters apply to event results only. Speaker and company results are unaffected.
-            </p>
+            )}
           </Card>
         )}
 
-        {hasActiveFilters && !filtersOpen && (
+        {activeFilterCount > 0 && !filtersOpen && (
           <div className="flex items-center gap-2 flex-wrap">
-            <span className="text-xs text-muted-foreground">Active filters:</span>
-            {filters.startDate && (
-              <Badge variant="secondary">
-                From {filters.startDate}
+            <span className="text-xs text-muted-foreground">Filters:</span>
+            {filters.source && (
+              <Badge
+                variant="secondary"
+                className="cursor-pointer"
+                onClick={() => setFilters((f) => ({ ...f, source: "" }))}
+                data-testid="badge-filter-source"
+              >
+                {filters.source}
+                <X className="w-2.5 h-2.5 ml-1" />
               </Badge>
             )}
-            {filters.endDate && (
-              <Badge variant="secondary">
-                Until {filters.endDate}
+            {filters.tracks.map((t) => (
+              <Badge
+                key={`track-${t}`}
+                variant="secondary"
+                className="cursor-pointer"
+                onClick={() => toggleArrayFilter("tracks", t)}
+                data-testid={`badge-filter-track-${t.substring(0, 15).replace(/\s/g, "-")}`}
+              >
+                {t}
+                <X className="w-2.5 h-2.5 ml-1" />
               </Badge>
-            )}
-            {filters.startTime && (
-              <Badge variant="secondary">
-                After {filters.startTime}
+            ))}
+            {filters.eventTypes.map((t) => (
+              <Badge
+                key={`type-${t}`}
+                variant="secondary"
+                className="cursor-pointer"
+                onClick={() => toggleArrayFilter("eventTypes", t)}
+                data-testid={`badge-filter-type-${t.substring(0, 15).replace(/\s/g, "-")}`}
+              >
+                {t}
+                <X className="w-2.5 h-2.5 ml-1" />
               </Badge>
-            )}
-            {filters.endTime && (
-              <Badge variant="secondary">
-                Before {filters.endTime}
+            ))}
+            {filters.venues.map((v) => (
+              <Badge
+                key={`venue-${v}`}
+                variant="secondary"
+                className="cursor-pointer"
+                onClick={() => toggleArrayFilter("venues", v)}
+                data-testid={`badge-filter-venue-${v.substring(0, 15).replace(/\s/g, "-")}`}
+              >
+                {v}
+                <X className="w-2.5 h-2.5 ml-1" />
               </Badge>
-            )}
+            ))}
+            {filters.dates.map((d) => (
+              <Badge
+                key={`date-${d}`}
+                variant="secondary"
+                className="cursor-pointer"
+                onClick={() => toggleArrayFilter("dates", d)}
+                data-testid={`badge-filter-date-${d}`}
+              >
+                {d}
+                <X className="w-2.5 h-2.5 ml-1" />
+              </Badge>
+            ))}
             <Button variant="ghost" size="sm" onClick={clearFilters} data-testid="button-clear-filters-inline">
               <X className="w-3 h-3" />
             </Button>
           </div>
         )}
 
-        {searchMutation.isPending && !isLoadingMore && (
+        {searchMutation.isPending && (
           <div className="flex items-center justify-center py-8 gap-2">
             <Loader2 className="w-5 h-5 animate-spin text-muted-foreground" />
             <p className="text-sm text-muted-foreground">Searching...</p>
@@ -419,72 +483,33 @@ export default function AiSearchPage() {
           </Card>
         )}
 
-        {hasSearched && !(searchMutation.isPending && !isLoadingMore) && (
+        {hasSearched && !searchMutation.isPending && (
           <div className="space-y-2">
-            {results.length > 0 && (
+            {eventResults.length > 0 && (
               <>
-                <div className="flex items-center justify-between gap-2 flex-wrap">
-                  <p className="text-sm text-muted-foreground" data-testid="text-results-heading">
-                    {results.length} result{results.length !== 1 ? "s" : ""}
-                  </p>
-                  <div className="flex gap-1">
-                    {results.some(r => r.type === "event") && (
-                      <Badge variant="secondary">
-                        {results.filter(r => r.type === "event").length} Events
-                      </Badge>
-                    )}
-                    {results.some(r => r.type === "person") && (
-                      <Badge variant="secondary">
-                        {results.filter(r => r.type === "person").length} People
-                      </Badge>
-                    )}
-                    {results.some(r => r.type === "company") && (
-                      <Badge variant="secondary">
-                        {results.filter(r => r.type === "company").length} Companies
-                      </Badge>
-                    )}
-                  </div>
-                </div>
+                <p className="text-sm text-muted-foreground" data-testid="text-results-heading">
+                  {eventResults.length} result{eventResults.length !== 1 ? "s" : ""}
+                  {activeFilterCount > 0 && " (filtered)"}
+                </p>
 
                 <Card>
                   <div className="divide-y">
-                    {results.map((r) => {
-                      const key = getResultKey(r);
-                      if (r.type === "event" && r.data) {
-                        return <EventRow key={key} event={r.data} score={r.score} onClick={() => handleResultClick(r)} />;
-                      }
-                      if (r.type === "person" && r.data) {
-                        return <PersonRow key={key} data={r.data} score={r.score} onClick={() => handleResultClick(r)} />;
-                      }
-                      if (r.type === "company" && r.data) {
-                        return <CompanyRow key={key} data={r.data} score={r.score} onClick={() => handleResultClick(r)} />;
-                      }
-                      return null;
-                    })}
+                    {eventResults.map((r) => (
+                      <EventRow
+                        key={r.event!.eventId}
+                        event={r.event!}
+                        score={r.score}
+                        onClick={() => handleResultClick(r)}
+                      />
+                    ))}
                   </div>
                 </Card>
-
-                <div className="flex justify-center pt-2">
-                  <Button
-                    variant="outline"
-                    onClick={handleLoadMore}
-                    disabled={searchMutation.isPending}
-                    data-testid="button-load-more"
-                  >
-                    {isLoadingMore && searchMutation.isPending ? (
-                      <Loader2 className="w-4 h-4 animate-spin mr-1" />
-                    ) : (
-                      <ChevronDown className="w-4 h-4 mr-1" />
-                    )}
-                    {isLoadingMore && searchMutation.isPending ? "Loading..." : "Load more results"}
-                  </Button>
-                </div>
               </>
             )}
 
-            {results.length === 0 && (
+            {eventResults.length === 0 && (
               <p className="text-sm text-muted-foreground text-center py-6">
-                No results found. Try a different search term{hasActiveFilters ? " or adjust your filters" : ""}.
+                No results found. Try a different search term{activeFilterCount > 0 ? " or adjust your filters" : ""}.
               </p>
             )}
           </div>
@@ -502,7 +527,8 @@ export default function AiSearchPage() {
                   size="sm"
                   onClick={() => {
                     setSearchInput(suggestion);
-                    doSearch(suggestion, INITIAL_MAX, filters);
+                    setHasSearched(true);
+                    searchMutation.mutate({ query: suggestion, appliedFilters: filters });
                   }}
                   data-testid={`button-suggestion-${suggestion.substring(0, 15).replace(/\s/g, "-")}`}
                 >

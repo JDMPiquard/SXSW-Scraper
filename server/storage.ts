@@ -46,6 +46,8 @@ export interface IStorage {
   getAllCompanies(): Promise<{ company: string; speakerCount: number; eventCount: number }[]>;
   getAllTracks(): Promise<{ track: string; eventCount: number }[]>;
   getAllEventTypes(): Promise<{ eventType: string; eventCount: number }[]>;
+  getAllVenues(): Promise<{ venue: string; eventCount: number }[]>;
+  getAllDates(): Promise<{ date: string; eventCount: number }[]>;
   markEventUploaded(id: string, r2Key: string): Promise<void>;
   getUnuploadedEvents(): Promise<SxswEvent[]>;
   markEventQdrantUploaded(id: string, pointId: string): Promise<void>;
@@ -272,6 +274,28 @@ export class DatabaseStorage implements IStorage {
       WHERE event_type IS NOT NULL
       GROUP BY event_type
       ORDER BY event_type`,
+    );
+    return (result as any).rows || [];
+  }
+
+  async getAllVenues(): Promise<{ venue: string; eventCount: number }[]> {
+    const result = await db.execute(
+      sql`SELECT venue_building as venue, count(*)::int as "eventCount"
+      FROM sxsw_events
+      WHERE venue_building IS NOT NULL AND venue_building != ''
+      GROUP BY venue_building
+      ORDER BY venue_building`,
+    );
+    return (result as any).rows || [];
+  }
+
+  async getAllDates(): Promise<{ date: string; eventCount: number }[]> {
+    const result = await db.execute(
+      sql`SELECT date, count(*)::int as "eventCount"
+      FROM sxsw_events
+      WHERE date IS NOT NULL AND date != ''
+      GROUP BY date
+      ORDER BY date`,
     );
     return (result as any).rows || [];
   }

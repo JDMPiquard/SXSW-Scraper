@@ -685,6 +685,26 @@ export async function registerRoutes(
     }
   });
 
+  app.get("/api/qdrant/filters", async (_req, res) => {
+    try {
+      const [tracks, eventTypes, venues, dates] = await Promise.all([
+        storage.getAllTracks(),
+        storage.getAllEventTypes(),
+        storage.getAllVenues(),
+        storage.getAllDates(),
+      ]);
+      res.json({
+        tracks: tracks.map((t) => t.track),
+        eventTypes: eventTypes.map((t) => t.eventType),
+        venues: venues.map((v) => v.venue),
+        dates: dates.map((d) => d.date),
+        sources: ["SXSW", "EDU", "UNOFFICIAL"],
+      });
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
   app.post("/api/qdrant/search", async (req, res) => {
     try {
       if (!isQdrantConfigured()) {
