@@ -334,36 +334,89 @@ function simpleHash(str: string, seed: number): number {
   return h;
 }
 
+let qdrantSyncRunning = false;
+let qdrantSyncCancelled = false;
+let qdrantSyncProgress: {
+  uploaded: number;
+  errors: number;
+  total: number;
+  status: "running" | "completed" | "cancelled" | "idle";
+} = { uploaded: 0, errors: 0, total: 0, status: "idle" };
+
+export function isQdrantSyncRunning(): boolean {
+  return qdrantSyncRunning;
+}
+
+export function getQdrantSyncProgress() {
+  return { ...qdrantSyncProgress };
+}
+
+export function cancelQdrantSync(): boolean {
+  if (!qdrantSyncRunning) return false;
+  qdrantSyncCancelled = true;
+  log("Qdrant sync cancellation requested.", "qdrant");
+  return true;
+}
+
 export async function uploadAllEventsToQdrant(): Promise<{
   uploaded: number;
   errors: number;
   total: number;
 }> {
-  await ensureCollection();
-
-  const events = await storage.getQdrantUnuploadedEvents();
-  let uploaded = 0;
-  let errors = 0;
-
-  log(`Starting Qdrant upload for ${events.length} events...`, "qdrant");
-
-  for (const event of events) {
-    try {
-      const pointId = await uploadEventToQdrant(event);
-      await storage.markEventQdrantUploaded(event.id, pointId);
-      uploaded++;
-
-      if (uploaded % 20 === 0) {
-        log(`Uploaded ${uploaded}/${events.length} events to Qdrant`, "qdrant");
-      }
-    } catch (err: any) {
-      errors++;
-      log(`Error uploading event ${event.eventId} to Qdrant: ${err.message}`, "qdrant");
-    }
+  if (qdrantSyncRunning) {
+    throw new Error("Qdrant sync is already running.");
   }
 
-  log(`Qdrant upload complete. ${uploaded} uploaded, ${errors} errors.`, "qdrant");
-  return { uploaded, errors, total: events.length };
+  qdrantSyncRunning = true;
+  qdrantSyncCancelled = false;
+  qdrantSyncProgress = { uploaded: 0, errors: 0, total: 0, status: "running" };
+
+  let uploaded = 0;
+  let errors = 0;
+  let total = 0;
+
+  try {
+    await ensureCollection();
+
+    const events = await storage.getQdrantUnuploadedEvents();
+    total = events.length;
+    qdrantSyncProgress = { uploaded: 0, errors: 0, total, status: "running" };
+
+    log(`Starting Qdrant upload for ${total} events...`, "qdrant");
+
+    for (const event of events) {
+      if (qdrantSyncCancelled) {
+        log(`Qdrant sync cancelled after ${uploaded} uploads.`, "qdrant");
+        qdrantSyncProgress = { uploaded, errors, total, status: "cancelled" };
+        return { uploaded, errors, total };
+      }
+
+      try {
+        const pointId = await uploadEventToQdrant(event);
+        await storage.markEventQdrantUploaded(event.id, pointId);
+        uploaded++;
+        qdrantSyncProgress = { uploaded, errors, total, status: "running" };
+
+        if (uploaded % 20 === 0) {
+          log(`Uploaded ${uploaded}/${total} events to Qdrant`, "qdrant");
+        }
+      } catch (err: any) {
+        errors++;
+        qdrantSyncProgress = { uploaded, errors, total, status: "running" };
+        log(`Error uploading event ${event.eventId} to Qdrant: ${err.message}`, "qdrant");
+      }
+    }
+
+    qdrantSyncProgress = { uploaded, errors, total, status: "completed" };
+    log(`Qdrant upload complete. ${uploaded} uploaded, ${errors} errors.`, "qdrant");
+    return { uploaded, errors, total };
+  } catch (err: any) {
+    log(`Qdrant sync failed: ${err.message}`, "qdrant");
+    qdrantSyncProgress = { uploaded, errors, total, status: "cancelled" };
+    throw err;
+  } finally {
+    qdrantSyncRunning = false;
+  }
 }
 
 export async function searchQdrant(params: {

@@ -103,6 +103,8 @@ Alternative/complementary search backend using Qdrant for vectorized semantic se
 - `POST /api/qdrant/upload-all` - Vectorize and upload all un-uploaded events to Qdrant
 - `POST /api/qdrant/ensure-collection` - Create/verify Qdrant collection with indexes
 - `POST /api/qdrant/search` - Semantic search via Qdrant (body: `{ query, limit?, filters? }`)
+- `POST /api/qdrant/cancel` - Cancel running Qdrant sync job
+- `GET /api/qdrant/progress` - Get current Qdrant sync progress (running, uploaded, errors, total, status)
 
 ### Mobile API Endpoints (for external mobile app consumption)
 All mobile endpoints are under `/api/mobile/` and return paginated, filterable JSON responses.

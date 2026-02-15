@@ -29,7 +29,7 @@ import {
   Zap,
 } from "lucide-react";
 import type { SxswEvent, ScrapeJob } from "@shared/schema";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { Link } from "wouter";
 import {
   Dialog,
@@ -449,23 +449,50 @@ export default function Dashboard() {
   const qdrantUploadMutation = useMutation({
     mutationFn: async () => {
       const res = await apiRequest("POST", "/api/qdrant/upload-all");
-      return (await res.json()) as {
-        uploaded: number;
-        errors: number;
-        total: number;
-      };
+      return (await res.json()) as { message: string; running: boolean };
     },
-    onSuccess: (data) => {
+    onSuccess: () => {
       toast({
-        title: "Qdrant Upload Complete",
-        description: `${data.uploaded} events vectorized and uploaded${data.errors > 0 ? `, ${data.errors} errors` : ""}`,
+        title: "Qdrant Sync Started",
+        description: "Vectorization is running in the background.",
       });
-      queryClient.invalidateQueries({ queryKey: ["/api/stats"] });
-      queryClient.invalidateQueries({ queryKey: ["/api/qdrant/status"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/qdrant/progress"] });
     },
     onError: (err: Error) => {
       toast({ title: "Qdrant Error", description: err.message, variant: "destructive" });
     },
+  });
+
+  const qdrantCancelMutation = useMutation({
+    mutationFn: async () => {
+      const res = await apiRequest("POST", "/api/qdrant/cancel");
+      return (await res.json()) as { message: string };
+    },
+    onSuccess: (data) => {
+      toast({
+        title: "Qdrant Sync",
+        description: data.message,
+      });
+      queryClient.invalidateQueries({ queryKey: ["/api/qdrant/progress"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/stats"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/qdrant/status"] });
+    },
+    onError: (err: Error) => {
+      toast({ title: "Error", description: err.message, variant: "destructive" });
+    },
+  });
+
+  const qdrantProgressQuery = useQuery<{
+    running: boolean;
+    progress: {
+      uploaded: number;
+      errors: number;
+      total: number;
+      status: "running" | "completed" | "cancelled" | "idle";
+    };
+  }>({
+    queryKey: ["/api/qdrant/progress"],
+    refetchInterval: 2000,
   });
 
   useEffect(() => {
@@ -480,7 +507,30 @@ export default function Dashboard() {
   const stats = statsQuery.data;
   const r2Status = r2StatusQuery.data;
   const qdrantStatus = qdrantStatusQuery.data;
+  const qdrantProgress = qdrantProgressQuery.data;
+  const isQdrantSyncing = qdrantProgress?.running || false;
+  const prevQdrantRunning = useRef(false);
   const job = jobQuery.data;
+
+  useEffect(() => {
+    if (prevQdrantRunning.current && !isQdrantSyncing) {
+      queryClient.invalidateQueries({ queryKey: ["/api/stats"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/qdrant/status"] });
+      const p = qdrantProgress?.progress;
+      if (p && p.status === "completed") {
+        toast({
+          title: "Qdrant Sync Complete",
+          description: `${p.uploaded} events vectorized${p.errors > 0 ? `, ${p.errors} errors` : ""}`,
+        });
+      } else if (p && p.status === "cancelled") {
+        toast({
+          title: "Qdrant Sync Cancelled",
+          description: `${p.uploaded} events synced before cancellation`,
+        });
+      }
+    }
+    prevQdrantRunning.current = isQdrantSyncing;
+  }, [isQdrantSyncing]);
   const isRunning = job?.status === "running" || job?.status === "scraping_details" || job?.status === "running_unofficial" || job?.status === "enriching";
 
   const filteredEvents = events.filter((e) => {
@@ -581,24 +631,32 @@ export default function Dashboard() {
                 )}
                 Sync to R2
               </Button>
-              <Button
-                variant="outline"
-                onClick={() => qdrantUploadMutation.mutate()}
-                disabled={
-                  isRunning ||
-                  qdrantUploadMutation.isPending ||
-                  !stats?.totalEvents ||
-                  !qdrantStatus?.configured
-                }
-                data-testid="button-upload-qdrant"
-              >
-                {qdrantUploadMutation.isPending ? (
+              {isQdrantSyncing ? (
+                <Button
+                  variant="outline"
+                  onClick={() => qdrantCancelMutation.mutate()}
+                  disabled={qdrantCancelMutation.isPending}
+                  data-testid="button-stop-qdrant"
+                >
                   <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                ) : (
+                  Stop Qdrant ({qdrantProgress?.progress.uploaded || 0}/{qdrantProgress?.progress.total || 0})
+                </Button>
+              ) : (
+                <Button
+                  variant="outline"
+                  onClick={() => qdrantUploadMutation.mutate()}
+                  disabled={
+                    isRunning ||
+                    qdrantUploadMutation.isPending ||
+                    !stats?.totalEvents ||
+                    !qdrantStatus?.configured
+                  }
+                  data-testid="button-start-qdrant"
+                >
                   <Database className="w-4 h-4 mr-2" />
-                )}
-                Sync to Qdrant
-              </Button>
+                  Sync to Qdrant
+                </Button>
+              )}
             </div>
           </div>
         </div>
@@ -665,7 +723,7 @@ export default function Dashboard() {
             value={stats?.qdrantUploadedEvents || 0}
             icon={Database}
             accent="bg-chart-4"
-            subtitle={qdrantStatus?.configured ? (qdrantStatus.collectionInfo ? `Collection: ${qdrantStatus.collectionInfo.points_count ?? 0} points` : "Collection not created") : (!qdrantStatus?.urlConfigured ? "QDRANT_URL missing" : !qdrantStatus?.hasApiKey ? "QDRANT_API_KEY missing" : "OPENAI_API_KEY missing")}
+            subtitle={isQdrantSyncing ? `Syncing: ${qdrantProgress?.progress.uploaded || 0}/${qdrantProgress?.progress.total || 0}${qdrantProgress?.progress.errors ? ` (${qdrantProgress.progress.errors} errors)` : ""}` : qdrantStatus?.configured ? (qdrantStatus.collectionInfo ? `Collection: ${qdrantStatus.collectionInfo.points_count ?? 0} points` : "Collection not created") : (!qdrantStatus?.urlConfigured ? "QDRANT_URL missing" : !qdrantStatus?.hasApiKey ? "QDRANT_API_KEY missing" : "OPENAI_API_KEY missing")}
           />
           <StatCard
             label="Presenters"

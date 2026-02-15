@@ -5,7 +5,7 @@ import type { SxswEvent, SpeakerInfo } from "@shared/schema";
 import { startScraping, isScrapingActive } from "./scraper";
 import { startUnofficialScraping, isUnofficialScrapingActive, cancelUnofficialScraping } from "./unofficial-scraper";
 import { uploadAllToR2, uploadAllEventsToR2, uploadAllPeopleToR2, uploadAllCompaniesToR2, isR2Configured, getLastSyncResult } from "./r2";
-import { isQdrantConfigured, isQdrantUrlConfigured, hasQdrantApiKey, ensureCollection, getCollectionInfo, uploadAllToQdrant, searchQdrant, getLastQdrantSyncResult } from "./qdrant";
+import { isQdrantConfigured, isQdrantUrlConfigured, hasQdrantApiKey, ensureCollection, getCollectionInfo, uploadAllToQdrant, searchQdrant, getLastQdrantSyncResult, isQdrantSyncRunning, getQdrantSyncProgress, cancelQdrantSync } from "./qdrant";
 import { enrichSpeaker, enrichCompany, isPerplexityConfigured } from "./perplexity";
 import { registerMobileRoutes } from "./mobile-routes";
 import { setupSwagger } from "./swagger";
@@ -637,8 +637,37 @@ export async function registerRoutes(
           message: "Qdrant is not fully configured. Set QDRANT_URL, QDRANT_API_KEY, and OPENAI_API_KEY.",
         });
       }
-      const result = await uploadAllToQdrant();
-      res.json(result);
+      if (isQdrantSyncRunning()) {
+        return res.status(409).json({ message: "Qdrant sync is already running." });
+      }
+      uploadAllToQdrant().catch((err) => {
+        console.error("Qdrant background sync error:", err);
+      });
+      res.json({ message: "Qdrant sync started in background.", running: true });
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  app.post("/api/qdrant/cancel", async (_req, res) => {
+    try {
+      const cancelled = cancelQdrantSync();
+      if (cancelled) {
+        res.json({ message: "Qdrant sync cancellation requested." });
+      } else {
+        res.json({ message: "No Qdrant sync is currently running." });
+      }
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  app.get("/api/qdrant/progress", async (_req, res) => {
+    try {
+      res.json({
+        running: isQdrantSyncRunning(),
+        progress: getQdrantSyncProgress(),
+      });
     } catch (err: any) {
       res.status(500).json({ message: err.message });
     }
