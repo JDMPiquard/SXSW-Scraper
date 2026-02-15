@@ -444,18 +444,25 @@ export default function Dashboard() {
   const uploadMutation = useMutation({
     mutationFn: async () => {
       const res = await apiRequest("POST", "/api/r2/upload-all");
-      return (await res.json()) as {
-        events: { uploaded: number; errors: number };
-        people: { uploaded: number; errors: number };
-        companies: { uploaded: number; errors: number };
-      };
+      return (await res.json()) as { message: string; running: boolean };
+    },
+    onSuccess: () => {
+      toast({ title: "R2 Sync Started", description: "Uploading to R2 in the background." });
+      queryClient.invalidateQueries({ queryKey: ["/api/r2/progress"] });
+    },
+    onError: (err: Error) => {
+      toast({ title: "Error", description: err.message, variant: "destructive" });
+    },
+  });
+
+  const r2CancelMutation = useMutation({
+    mutationFn: async () => {
+      const res = await apiRequest("POST", "/api/r2/cancel");
+      return (await res.json()) as { message: string };
     },
     onSuccess: (data) => {
-      toast({
-        title: "R2 Sync Complete",
-        description: `Events: ${data.events.uploaded}, People: ${data.people.uploaded}, Companies: ${data.companies.uploaded} uploaded`,
-      });
-      queryClient.invalidateQueries({ queryKey: ["/api/events"] });
+      toast({ title: "R2 Sync", description: data.message });
+      queryClient.invalidateQueries({ queryKey: ["/api/r2/progress"] });
       queryClient.invalidateQueries({ queryKey: ["/api/stats"] });
       queryClient.invalidateQueries({ queryKey: ["/api/r2/status"] });
     },
@@ -513,6 +520,21 @@ export default function Dashboard() {
     refetchInterval: 2000,
   });
 
+  const r2ProgressQuery = useQuery<{
+    running: boolean;
+    progress: {
+      uploaded: number;
+      errors: number;
+      total: number;
+      phase: "events" | "people" | "companies" | "idle" | "completed" | "cancelled";
+      phaseUploaded: number;
+      phaseTotal: number;
+    };
+  }>({
+    queryKey: ["/api/r2/progress"],
+    refetchInterval: 2000,
+  });
+
   useEffect(() => {
     const interval = setInterval(() => {
       queryClient.invalidateQueries({ queryKey: ["/api/events"] });
@@ -526,8 +548,11 @@ export default function Dashboard() {
   const r2Status = r2StatusQuery.data;
   const qdrantStatus = qdrantStatusQuery.data;
   const qdrantProgress = qdrantProgressQuery.data;
+  const r2Progress = r2ProgressQuery.data;
   const isQdrantSyncing = qdrantProgress?.running || false;
+  const isR2Syncing = r2Progress?.running || false;
   const prevQdrantRunning = useRef(false);
+  const prevR2Running = useRef(false);
   const job = jobQuery.data;
 
   useEffect(() => {
@@ -549,6 +574,27 @@ export default function Dashboard() {
     }
     prevQdrantRunning.current = isQdrantSyncing;
   }, [isQdrantSyncing]);
+
+  useEffect(() => {
+    if (prevR2Running.current && !isR2Syncing) {
+      queryClient.invalidateQueries({ queryKey: ["/api/stats"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/r2/status"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/events"] });
+      const p = r2Progress?.progress;
+      if (p && p.phase === "completed") {
+        toast({
+          title: "R2 Sync Complete",
+          description: `${p.uploaded} items uploaded${p.errors > 0 ? `, ${p.errors} errors` : ""}`,
+        });
+      } else if (p && p.phase === "cancelled") {
+        toast({
+          title: "R2 Sync Cancelled",
+          description: `${p.uploaded} items uploaded before cancellation`,
+        });
+      }
+    }
+    prevR2Running.current = isR2Syncing;
+  }, [isR2Syncing]);
   const isRunning = job?.status === "running" || job?.status === "scraping_details" || job?.status === "running_unofficial" || job?.status === "enriching";
 
   const filteredEvents = events.filter((e) => {
@@ -632,23 +678,35 @@ export default function Dashboard() {
                 )}
                 {enrichStatusQuery.data?.running ? "Enriching..." : "Auto-Enrich"}
               </Button>
-              <Button
-                variant="outline"
-                onClick={() => uploadMutation.mutate()}
-                disabled={
-                  isRunning ||
-                  uploadMutation.isPending ||
-                  !stats?.totalEvents
-                }
-                data-testid="button-upload-r2"
-              >
-                {uploadMutation.isPending ? (
+              {isR2Syncing ? (
+                <Button
+                  variant="outline"
+                  onClick={() => r2CancelMutation.mutate()}
+                  disabled={r2CancelMutation.isPending}
+                  data-testid="button-stop-r2"
+                >
                   <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                ) : (
-                  <Upload className="w-4 h-4 mr-2" />
-                )}
-                Sync to R2
-              </Button>
+                  Stop R2
+                </Button>
+              ) : (
+                <Button
+                  variant="outline"
+                  onClick={() => uploadMutation.mutate()}
+                  disabled={
+                    isRunning ||
+                    uploadMutation.isPending ||
+                    !stats?.totalEvents
+                  }
+                  data-testid="button-upload-r2"
+                >
+                  {uploadMutation.isPending ? (
+                    <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                  ) : (
+                    <Upload className="w-4 h-4 mr-2" />
+                  )}
+                  Sync to R2
+                </Button>
+              )}
               {isQdrantSyncing ? (
                 <Button
                   variant="outline"
@@ -719,6 +777,51 @@ export default function Dashboard() {
                 {job.errors! > 0 && `, ${job.errors} errors`}
               </span>
             </div>
+          </Card>
+        )}
+
+        {isR2Syncing && r2Progress && (
+          <Card className="p-4 space-y-3" data-testid="card-r2-progress">
+            <div className="flex items-center justify-between gap-4 flex-wrap">
+              <div className="flex items-center gap-2">
+                <Loader2 className="w-4 h-4 animate-spin text-primary" />
+                <span className="text-sm font-medium">
+                  Syncing to R2 — {r2Progress.progress.phase === "events" ? "Events" : r2Progress.progress.phase === "people" ? "People" : "Companies"}
+                </span>
+              </div>
+              <span className="text-sm text-muted-foreground tabular-nums">
+                {r2Progress.progress.uploaded} / {r2Progress.progress.total} items
+                {r2Progress.progress.errors > 0 && ` (${r2Progress.progress.errors} errors)`}
+              </span>
+            </div>
+            <Progress
+              value={r2Progress.progress.total > 0 ? (r2Progress.progress.uploaded / r2Progress.progress.total) * 100 : 0}
+              className="h-2"
+            />
+            <p className="text-xs text-muted-foreground">
+              Phase: {r2Progress.progress.phase} ({r2Progress.progress.phaseUploaded}/{r2Progress.progress.phaseTotal})
+            </p>
+          </Card>
+        )}
+
+        {isQdrantSyncing && qdrantProgress && (
+          <Card className="p-4 space-y-3" data-testid="card-qdrant-progress">
+            <div className="flex items-center justify-between gap-4 flex-wrap">
+              <div className="flex items-center gap-2">
+                <Loader2 className="w-4 h-4 animate-spin text-primary" />
+                <span className="text-sm font-medium">
+                  Syncing to Qdrant — Vectorizing events
+                </span>
+              </div>
+              <span className="text-sm text-muted-foreground tabular-nums">
+                {qdrantProgress.progress.uploaded} / {qdrantProgress.progress.total} events
+                {qdrantProgress.progress.errors > 0 && ` (${qdrantProgress.progress.errors} errors)`}
+              </span>
+            </div>
+            <Progress
+              value={qdrantProgress.progress.total > 0 ? (qdrantProgress.progress.uploaded / qdrantProgress.progress.total) * 100 : 0}
+              className="h-2"
+            />
           </Card>
         )}
 

@@ -348,6 +348,150 @@ export function getLastSyncResult() {
   return lastSyncResult;
 }
 
+let r2SyncRunning = false;
+let r2SyncCancelled = false;
+let r2SyncProgress: {
+  uploaded: number;
+  errors: number;
+  total: number;
+  phase: "events" | "people" | "companies" | "idle" | "completed" | "cancelled";
+  phaseUploaded: number;
+  phaseTotal: number;
+  eventsUploaded: number;
+  eventsErrors: number;
+  peopleUploaded: number;
+  peopleErrors: number;
+  companiesUploaded: number;
+  companiesErrors: number;
+} = { uploaded: 0, errors: 0, total: 0, phase: "idle", phaseUploaded: 0, phaseTotal: 0, eventsUploaded: 0, eventsErrors: 0, peopleUploaded: 0, peopleErrors: 0, companiesUploaded: 0, companiesErrors: 0 };
+
+export function isR2SyncRunning() {
+  return r2SyncRunning;
+}
+
+export function getR2SyncProgress() {
+  return { running: r2SyncRunning, progress: r2SyncProgress };
+}
+
+export function cancelR2Sync() {
+  if (r2SyncRunning) {
+    r2SyncCancelled = true;
+    return true;
+  }
+  return false;
+}
+
+export async function uploadAllToR2Background(): Promise<void> {
+  if (r2SyncRunning) return;
+  r2SyncRunning = true;
+  r2SyncCancelled = false;
+
+  const unuploadedEvents = await storage.getUnuploadedEvents();
+  const allPresenters = await storage.getAllPresenters();
+  const allCompanies = await storage.getAllCompanies();
+  const grandTotal = unuploadedEvents.length + allPresenters.length + allCompanies.length;
+
+  r2SyncProgress = {
+    uploaded: 0, errors: 0, total: grandTotal,
+    phase: "events", phaseUploaded: 0, phaseTotal: unuploadedEvents.length,
+    eventsUploaded: 0, eventsErrors: 0,
+    peopleUploaded: 0, peopleErrors: 0,
+    companiesUploaded: 0, companiesErrors: 0,
+  };
+
+  try {
+    log(`Starting full R2 sync (${grandTotal} items)...`, "r2");
+
+    for (const event of unuploadedEvents) {
+      if (r2SyncCancelled) break;
+      try {
+        const key = await uploadEventToR2(event);
+        await storage.markEventUploaded(event.id, key);
+        r2SyncProgress.uploaded++;
+        r2SyncProgress.phaseUploaded++;
+        r2SyncProgress.eventsUploaded++;
+      } catch (err: any) {
+        r2SyncProgress.errors++;
+        r2SyncProgress.eventsErrors++;
+        log(`Error uploading event ${event.eventId}: ${err.message}`, "r2");
+      }
+    }
+
+    if (!r2SyncCancelled) {
+      r2SyncProgress.phase = "people";
+      r2SyncProgress.phaseUploaded = 0;
+      r2SyncProgress.phaseTotal = allPresenters.length;
+
+      for (const presenter of allPresenters) {
+        if (r2SyncCancelled) break;
+        try {
+          const events = await storage.getEventsBySpeakerName(presenter.name);
+          const enrichment = await storage.getSpeakerEnrichment(presenter.name, presenter.company || undefined);
+          const document = buildPersonDocument(
+            { name: presenter.name, title: presenter.title, company: presenter.company, imageUrl: presenter.imageUrl },
+            events, enrichment,
+          );
+          const key = `People/${sanitizeFilename(presenter.name)}.json`;
+          await uploadToR2(key, document);
+          r2SyncProgress.uploaded++;
+          r2SyncProgress.phaseUploaded++;
+          r2SyncProgress.peopleUploaded++;
+        } catch (err: any) {
+          r2SyncProgress.errors++;
+          r2SyncProgress.peopleErrors++;
+          log(`Error uploading person ${presenter.name}: ${err.message}`, "r2");
+        }
+      }
+    }
+
+    if (!r2SyncCancelled) {
+      r2SyncProgress.phase = "companies";
+      r2SyncProgress.phaseUploaded = 0;
+      r2SyncProgress.phaseTotal = allCompanies.length;
+
+      for (const comp of allCompanies) {
+        if (r2SyncCancelled) break;
+        try {
+          const [speakers, events, enrichments] = await Promise.all([
+            storage.getSpeakersByCompany(comp.company),
+            storage.getEventsByCompany(comp.company),
+            storage.getCompanyEnrichments(comp.company),
+          ]);
+          const bestEnrichment = enrichments.find((e) => e.companySummary) || enrichments[0] || null;
+          const document = buildCompanyDocument(comp.company, speakers, events, bestEnrichment);
+          const key = `Companies/${sanitizeFilename(comp.company)}.json`;
+          await uploadToR2(key, document);
+          r2SyncProgress.uploaded++;
+          r2SyncProgress.phaseUploaded++;
+          r2SyncProgress.companiesUploaded++;
+        } catch (err: any) {
+          r2SyncProgress.errors++;
+          r2SyncProgress.companiesErrors++;
+          log(`Error uploading company ${comp.company}: ${err.message}`, "r2");
+        }
+      }
+    }
+
+    if (r2SyncCancelled) {
+      r2SyncProgress.phase = "cancelled";
+      log(`R2 sync cancelled. ${r2SyncProgress.uploaded} uploaded, ${r2SyncProgress.errors} errors.`, "r2");
+    } else {
+      r2SyncProgress.phase = "completed";
+      log(`Full R2 sync complete. ${r2SyncProgress.uploaded} uploaded, ${r2SyncProgress.errors} errors.`, "r2");
+    }
+
+    lastSyncResult = {
+      events: { uploaded: r2SyncProgress.eventsUploaded, errors: r2SyncProgress.eventsErrors },
+      people: { uploaded: r2SyncProgress.peopleUploaded, errors: r2SyncProgress.peopleErrors },
+      companies: { uploaded: r2SyncProgress.companiesUploaded, errors: r2SyncProgress.companiesErrors },
+      syncedAt: new Date().toISOString(),
+    };
+  } finally {
+    r2SyncRunning = false;
+    r2SyncCancelled = false;
+  }
+}
+
 export async function uploadAllToR2(): Promise<{
   events: { uploaded: number; errors: number };
   people: { uploaded: number; errors: number };

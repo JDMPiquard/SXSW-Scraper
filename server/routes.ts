@@ -4,7 +4,7 @@ import { storage } from "./storage";
 import type { SxswEvent, SpeakerInfo } from "@shared/schema";
 import { startScraping, isScrapingActive } from "./scraper";
 import { startUnofficialScraping, isUnofficialScrapingActive, cancelUnofficialScraping } from "./unofficial-scraper";
-import { uploadAllToR2, uploadAllEventsToR2, uploadAllPeopleToR2, uploadAllCompaniesToR2, isR2Configured, getLastSyncResult } from "./r2";
+import { uploadAllToR2, uploadAllToR2Background, uploadAllEventsToR2, uploadAllPeopleToR2, uploadAllCompaniesToR2, isR2Configured, getLastSyncResult, isR2SyncRunning, getR2SyncProgress, cancelR2Sync } from "./r2";
 import { isQdrantConfigured, isQdrantUrlConfigured, hasQdrantApiKey, ensureCollection, getCollectionInfo, uploadAllToQdrant, searchQdrant, getLastQdrantSyncResult, isQdrantSyncRunning, getQdrantSyncProgress, cancelQdrantSync } from "./qdrant";
 import { enrichSpeaker, enrichCompany, isPerplexityConfigured } from "./perplexity";
 import { registerMobileRoutes } from "./mobile-routes";
@@ -343,11 +343,23 @@ export async function registerRoutes(
             "R2 is not configured. Set R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, and R2_BUCKET_NAME.",
         });
       }
-      const result = await uploadAllToR2();
-      res.json(result);
+      if (isR2SyncRunning()) {
+        return res.json({ message: "R2 sync already running", running: true });
+      }
+      uploadAllToR2Background();
+      res.json({ message: "R2 sync started", running: true });
     } catch (err: any) {
       res.status(500).json({ message: err.message });
     }
+  });
+
+  app.get("/api/r2/progress", (_req, res) => {
+    res.json(getR2SyncProgress());
+  });
+
+  app.post("/api/r2/cancel", (_req, res) => {
+    const cancelled = cancelR2Sync();
+    res.json({ message: cancelled ? "R2 sync cancellation requested" : "No R2 sync running" });
   });
 
   app.post("/api/r2/upload-events", async (_req, res) => {
