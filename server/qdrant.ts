@@ -482,6 +482,58 @@ export async function searchQdrant(params: {
   }));
 }
 
+export async function rerankWithCloudflare(
+  query: string,
+  results: { id: any; score: number; payload: any }[]
+): Promise<{ id: any; score: number; payload: any; originalScore: number }[]> {
+  const accountId = process.env.R2_ACCOUNT_ID;
+  const apiToken = process.env.CLOUDFLARE_AI_SEARCH_API_TOKEN;
+
+  if (!accountId || !apiToken) {
+    throw new Error("Cloudflare credentials not configured for reranking. Set R2_ACCOUNT_ID and CLOUDFLARE_AI_SEARCH_API_TOKEN.");
+  }
+
+  if (results.length === 0) return [];
+
+  const contexts = results.map((r) => ({
+    text: (r.payload?.searchable_text || r.payload?.title || "").substring(0, 2000),
+  }));
+
+  const response = await fetch(
+    `https://api.cloudflare.com/client/v4/accounts/${accountId}/ai/run/@cf/baai/bge-reranker-base`,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${apiToken}`,
+      },
+      body: JSON.stringify({ query, contexts }),
+    }
+  );
+
+  if (!response.ok) {
+    const errorText = await response.text();
+    throw new Error(`Cloudflare reranker error (${response.status}): ${errorText}`);
+  }
+
+  const data = (await response.json()) as any;
+  const scores: { index: number; score: number }[] = data?.result?.data || data?.result || [];
+
+  const reranked = scores.map((s) => ({
+    ...results[s.index],
+    originalScore: results[s.index].score,
+    score: s.score,
+  }));
+
+  reranked.sort((a, b) => b.score - a.score);
+
+  return reranked;
+}
+
+export function isRerankConfigured(): boolean {
+  return !!(process.env.R2_ACCOUNT_ID && process.env.CLOUDFLARE_AI_SEARCH_API_TOKEN);
+}
+
 let lastQdrantSyncResult: {
   uploaded: number;
   errors: number;

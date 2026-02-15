@@ -22,6 +22,7 @@ import {
   Building2,
   User,
   AlertCircle,
+  ArrowUpDown,
 } from "lucide-react";
 import { Link } from "wouter";
 import type { SxswEvent } from "@shared/schema";
@@ -29,12 +30,15 @@ import { useDialogState, DialogStack, formatVenueDisplay } from "@/components/ev
 
 interface QdrantResult {
   score: number;
+  originalScore?: number;
   event: SxswEvent | null;
   payload?: any;
 }
 
 interface QdrantSearchResponse {
   success: boolean;
+  reranked: boolean;
+  rerankAvailable: boolean;
   results: QdrantResult[];
 }
 
@@ -75,16 +79,22 @@ const emptyFilters: QdrantFilters = {
   source: "",
 };
 
-function MatchBadge({ score }: { score: number }) {
+function MatchBadge({ score, originalScore, reranked }: { score: number; originalScore?: number; reranked?: boolean }) {
   const pct = Math.round(score * 100);
+  const origPct = originalScore !== undefined ? Math.round(originalScore * 100) : null;
   return (
-    <Badge variant="secondary" className="shrink-0 tabular-nums">
-      {pct}%
-    </Badge>
+    <div className="flex flex-col items-end gap-0.5 shrink-0">
+      <Badge variant="secondary" className="tabular-nums">
+        {pct}%
+      </Badge>
+      {reranked && origPct !== null && (
+        <span className="text-[10px] text-muted-foreground tabular-nums">was {origPct}%</span>
+      )}
+    </div>
   );
 }
 
-function EventRow({ event, score, onClick, testIdPrefix }: { event: SxswEvent; score: number; onClick: () => void; testIdPrefix?: string }) {
+function EventRow({ event, score, originalScore, reranked, onClick, testIdPrefix }: { event: SxswEvent; score: number; originalScore?: number; reranked?: boolean; onClick: () => void; testIdPrefix?: string }) {
   const venueDisplay = formatVenueDisplay(event);
 
   return (
@@ -127,7 +137,7 @@ function EventRow({ event, score, onClick, testIdPrefix }: { event: SxswEvent; s
           )}
         </div>
       </div>
-      <MatchBadge score={score} />
+      <MatchBadge score={score} originalScore={originalScore} reranked={reranked} />
       <ChevronRight className="w-4 h-4 text-muted-foreground shrink-0" />
     </div>
   );
@@ -337,6 +347,7 @@ export default function AiSearchPage() {
   const [filters, setFilters] = useState<QdrantFilters>(emptyFilters);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [hasSearched, setHasSearched] = useState(false);
+  const [rerankEnabled, setRerankEnabled] = useState(true);
   const dialogState = useDialogState();
 
   const filterOptionsQuery = useQuery<FilterOptions>({
@@ -346,8 +357,8 @@ export default function AiSearchPage() {
   const filterOptions = filterOptionsQuery.data;
 
   const qdrantMutation = useMutation({
-    mutationFn: async ({ query, appliedFilters }: { query: string; appliedFilters: QdrantFilters }) => {
-      const body: any = { query, limit: 30 };
+    mutationFn: async ({ query, appliedFilters, rerank }: { query: string; appliedFilters: QdrantFilters; rerank: boolean }) => {
+      const body: any = { query, limit: 30, rerank };
       if (appliedFilters.tracks.length > 0) body.tracks = appliedFilters.tracks;
       if (appliedFilters.eventTypes.length > 0) body.eventTypes = appliedFilters.eventTypes;
       if (appliedFilters.venues.length > 0) body.venues = appliedFilters.venues;
@@ -383,9 +394,9 @@ export default function AiSearchPage() {
     const trimmed = searchInput.trim();
     if (!trimmed) return;
     setHasSearched(true);
-    qdrantMutation.mutate({ query: trimmed, appliedFilters: filters });
+    qdrantMutation.mutate({ query: trimmed, appliedFilters: filters, rerank: rerankEnabled });
     r2Mutation.mutate({ query: trimmed });
-  }, [searchInput, filters, qdrantMutation, r2Mutation]);
+  }, [searchInput, filters, rerankEnabled, qdrantMutation, r2Mutation]);
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === "Enter") handleSearch();
@@ -411,6 +422,7 @@ export default function AiSearchPage() {
     (filters.source ? 1 : 0);
 
   const qdrantResults = (qdrantMutation.data?.results || []).filter((r) => r.event);
+  const wasReranked = qdrantMutation.data?.reranked || false;
   const r2Results = r2Mutation.data?.results || [];
 
   const handleQdrantClick = (r: QdrantResult) => {
@@ -621,13 +633,31 @@ export default function AiSearchPage() {
           <div className="flex gap-4 flex-col lg:flex-row">
             <ResultsColumn
               title="Qdrant"
-              subtitle="Semantic vector search"
+              subtitle={wasReranked ? "Semantic search + BGE reranked" : "Semantic vector search"}
               isLoading={qdrantMutation.isPending}
               isError={qdrantMutation.isError}
               errorMessage={qdrantMutation.error?.message}
               resultCount={qdrantResults.length}
               testId="column-qdrant-results"
             >
+              <div className="flex items-center justify-between gap-2 mb-2 flex-wrap">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className={`toggle-elevate ${rerankEnabled ? "toggle-elevated" : ""}`}
+                  onClick={() => setRerankEnabled(!rerankEnabled)}
+                  data-testid="button-toggle-rerank"
+                >
+                  <ArrowUpDown className="w-3.5 h-3.5 mr-1.5" />
+                  Rerank
+                </Button>
+                {wasReranked && (
+                  <Badge variant="secondary">reranked</Badge>
+                )}
+                {!wasReranked && rerankEnabled && !qdrantMutation.isPending && qdrantResults.length > 0 && (
+                  <span className="text-xs text-muted-foreground">rerank unavailable</span>
+                )}
+              </div>
               {qdrantResults.length > 0 ? (
                 <Card>
                   <div className="divide-y">
@@ -636,6 +666,8 @@ export default function AiSearchPage() {
                         key={r.event!.eventId}
                         event={r.event!}
                         score={r.score}
+                        originalScore={r.originalScore}
+                        reranked={wasReranked}
                         onClick={() => handleQdrantClick(r)}
                         testIdPrefix="qdrant"
                       />
@@ -693,7 +725,7 @@ export default function AiSearchPage() {
                   onClick={() => {
                     setSearchInput(suggestion);
                     setHasSearched(true);
-                    qdrantMutation.mutate({ query: suggestion, appliedFilters: filters });
+                    qdrantMutation.mutate({ query: suggestion, appliedFilters: filters, rerank: rerankEnabled });
                     r2Mutation.mutate({ query: suggestion });
                   }}
                   data-testid={`button-suggestion-${suggestion.substring(0, 15).replace(/\s/g, "-")}`}

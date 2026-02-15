@@ -5,7 +5,7 @@ import type { SxswEvent, SpeakerInfo } from "@shared/schema";
 import { startScraping, isScrapingActive } from "./scraper";
 import { startUnofficialScraping, isUnofficialScrapingActive, cancelUnofficialScraping } from "./unofficial-scraper";
 import { uploadAllToR2, uploadAllToR2Background, uploadAllEventsToR2, uploadAllPeopleToR2, uploadAllCompaniesToR2, isR2Configured, getLastSyncResult, isR2SyncRunning, getR2SyncProgress, cancelR2Sync } from "./r2";
-import { isQdrantConfigured, isQdrantUrlConfigured, hasQdrantApiKey, ensureCollection, getCollectionInfo, uploadAllToQdrant, searchQdrant, getLastQdrantSyncResult, isQdrantSyncRunning, getQdrantSyncProgress, cancelQdrantSync } from "./qdrant";
+import { isQdrantConfigured, isQdrantUrlConfigured, hasQdrantApiKey, ensureCollection, getCollectionInfo, uploadAllToQdrant, searchQdrant, rerankWithCloudflare, isRerankConfigured, getLastQdrantSyncResult, isQdrantSyncRunning, getQdrantSyncProgress, cancelQdrantSync } from "./qdrant";
 import { enrichSpeaker, enrichCompany, isPerplexityConfigured } from "./perplexity";
 import { registerMobileRoutes } from "./mobile-routes";
 import { setupSwagger } from "./swagger";
@@ -713,14 +713,18 @@ export async function registerRoutes(
         });
       }
 
-      const { query, limit, tracks, eventTypes, tags, dates, venues, source } = req.body;
+      const { query, limit, tracks, eventTypes, tags, dates, venues, source, rerank } = req.body;
       if (!query || typeof query !== "string") {
         return res.status(400).json({ message: "query is required" });
       }
 
-      const results = await searchQdrant({
+      const shouldRerank = rerank !== false && isRerankConfigured();
+      const desiredLimit = limit || 20;
+      const prefetchLimit = shouldRerank ? Math.max(desiredLimit * 3, 100) : desiredLimit;
+
+      let results = await searchQdrant({
         query,
-        limit: limit || 20,
+        limit: prefetchLimit,
         tracks,
         eventTypes,
         tags,
@@ -728,6 +732,18 @@ export async function registerRoutes(
         venues,
         source,
       });
+
+      let reranked = false;
+      if (shouldRerank && results.length > 0) {
+        try {
+          results = await rerankWithCloudflare(query, results);
+          results = results.slice(0, desiredLimit);
+          reranked = true;
+        } catch (rerankErr: any) {
+          console.error("Rerank failed, falling back to vector scores:", rerankErr.message);
+          results = results.slice(0, desiredLimit);
+        }
+      }
 
       const enrichedResults = [];
       for (const result of results) {
@@ -738,11 +754,13 @@ export async function registerRoutes(
             const enriched = await enrichEventSpeakers(event);
             enrichedResults.push({
               score: result.score,
+              originalScore: (result as any).originalScore,
               event: enriched,
             });
           } else {
             enrichedResults.push({
               score: result.score,
+              originalScore: (result as any).originalScore,
               event: null,
               payload: result.payload,
             });
@@ -752,6 +770,8 @@ export async function registerRoutes(
 
       res.json({
         success: true,
+        reranked,
+        rerankAvailable: isRerankConfigured(),
         results: enrichedResults,
       });
     } catch (err: any) {
