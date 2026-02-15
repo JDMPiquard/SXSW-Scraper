@@ -75,12 +75,18 @@ Currently targeting SXSW 2026.
 Each event is uploaded as `sxsw-events/{eventId}.json` to Cloudflare R2 using S3-compatible API.
 Requires: R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET_NAME
 
+### Event Document Configuration (`server/event-document-config.ts`)
+Standalone config file that defines what data gets included in Qdrant vectorization, R2 uploads, and Qdrant filterable fields. Edit this file to change:
+- **Vectorization template**: Which event/speaker/enrichment fields are combined into the vector embedding text, with labels and enabled toggles
+- **R2 event document fields**: Which fields are included in JSON files uploaded to Cloudflare R2, including core fields, speaker fields, and enrichment fields
+- **Qdrant filterable fields**: Which payload fields get indexed in Qdrant for keyword/text filtering
+
 ### Qdrant Vector Database Integration (`server/qdrant.ts`)
 Alternative/complementary search backend using Qdrant for vectorized semantic search with hybrid filtering.
 - **Embedding model**: OpenAI `text-embedding-3-small` (1536 dimensions)
 - **Collection**: `sxsw-events-2026` with cosine distance metric
-- **Rich text vectorization**: Combines event title, description, speaker names/bios, company names, speaker enrichment summaries, and company enrichment summaries into a single text for embedding
-- **Filterable payload fields** (indexed in Qdrant): tracks, event_type, tags, date, venue, venue_building, source, speaker_names, company_names, searchable_text (full-text index)
+- **Rich text vectorization**: Configured via `server/event-document-config.ts` — combines event title, description, speaker names/bios, company names, speaker enrichment summaries, and company enrichment summaries into a single text for embedding
+- **Filterable payload fields**: Configured via `server/event-document-config.ts` — indexed in Qdrant for filtering (tracks, event_type, tags, date, venue, venue_building, source, speaker_names, company_names, searchable_text)
 - **Deterministic point IDs**: Generated from event IDs via UUID v5 for idempotent uploads
 - **Hybrid search**: Combines vector similarity with Qdrant payload filters
 - **DB tracking**: `qdrantUploaded` boolean and `qdrantPointId` text fields on sxsw_events table

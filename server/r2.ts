@@ -2,6 +2,7 @@ import { S3Client, PutObjectCommand } from "@aws-sdk/client-s3";
 import { storage } from "./storage";
 import { log } from "./index";
 import type { SxswEvent, SpeakerEnrichment } from "@shared/schema";
+import { r2EventDocumentFields } from "./event-document-config";
 
 let s3Client: S3Client | null = null;
 
@@ -49,58 +50,70 @@ function buildEventDocument(
   event: SxswEvent,
   speakerEnrichments: Map<string, SpeakerEnrichment>,
 ): object {
-  return {
-    id: event.eventId,
-    title: event.title,
-    description: event.description || "",
-    date: event.date || "",
-    startTime: event.startTime || "",
-    endTime: event.endTime || "",
-    venue: event.venue || "",
-    venueBuilding: event.venueBuilding || "",
-    venueAddress: event.venueAddress || "",
-    venueLat: event.venueLat || "",
-    venueLon: event.venueLon || "",
-    venueUrl: event.venueUrl || "",
-    eventType: event.eventType || "",
-    eventUrl: event.eventUrl,
-    imageUrl: event.imageUrl || "",
-    tags: event.tags || [],
-    tracks: event.tracks || [],
-    speakers: (event.speakers || []).map((s) => {
+  const config = r2EventDocumentFields;
+  const doc: Record<string, any> = {};
+
+  for (const fieldDef of config.coreFields) {
+    if (!fieldDef.enabled) continue;
+    const value = (event as any)[fieldDef.field];
+    if (value !== undefined && value !== null) {
+      doc[fieldDef.outputKey] = value;
+    } else if ("default" in fieldDef) {
+      doc[fieldDef.outputKey] = fieldDef.default;
+    }
+  }
+
+  for (const fieldDef of config.arrayFields) {
+    if (!fieldDef.enabled) continue;
+    doc[fieldDef.outputKey] = (event as any)[fieldDef.field] || [];
+  }
+
+  if (config.includeSpeakers) {
+    doc.speakers = (event.speakers || []).map((s) => {
+      const speakerDoc: Record<string, any> = {};
+
+      for (const fieldDef of config.speakerFields) {
+        if (!fieldDef.enabled) continue;
+        const value = (s as any)[fieldDef.field];
+        speakerDoc[fieldDef.outputKey] = value ?? fieldDef.default ?? null;
+      }
+
       const enrichmentKey = `${s.name}|||${s.company || ""}`;
       const enrichment = speakerEnrichments.get(enrichmentKey);
-      return {
-        name: s.name,
-        title: s.title || "",
-        company: s.company || "",
-        imageUrl: s.imageUrl || "",
-        profileUrl: s.profileUrl || "",
-        bio: s.bio || "",
-        speakerType: s.speakerType || "",
-        entityId: s.entityId || null,
-        personEnrichment: enrichment
-          ? {
-              summary: enrichment.summary || "",
-              personLocation: enrichment.personLocation || "",
-              keyInterests: enrichment.keyInterests || "",
-              linkedinUrl: enrichment.linkedinUrl || "",
-              citations: enrichment.citations || [],
-            }
-          : null,
-        companyEnrichment: enrichment
-          ? {
-              companySummary: enrichment.companySummary || "",
-              companyLocation: enrichment.companyLocation || "",
-              companyWebsite: enrichment.companyWebsite || "",
-            }
-          : null,
-      };
-    }),
-    presentedBy: event.presentedBy || "",
-    source: event.source || "",
-    scrapedAt: event.scrapedAt,
-  };
+
+      if (config.includePersonEnrichment) {
+        if (enrichment) {
+          const personDoc: Record<string, any> = {};
+          for (const fieldDef of config.personEnrichmentFields) {
+            if (!fieldDef.enabled) continue;
+            const value = (enrichment as any)[fieldDef.field];
+            personDoc[fieldDef.outputKey] = value ?? fieldDef.default ?? null;
+          }
+          speakerDoc.personEnrichment = personDoc;
+        } else {
+          speakerDoc.personEnrichment = null;
+        }
+      }
+
+      if (config.includeCompanyEnrichment) {
+        if (enrichment) {
+          const companyDoc: Record<string, any> = {};
+          for (const fieldDef of config.companyEnrichmentFields) {
+            if (!fieldDef.enabled) continue;
+            const value = (enrichment as any)[fieldDef.field];
+            companyDoc[fieldDef.outputKey] = value ?? fieldDef.default ?? null;
+          }
+          speakerDoc.companyEnrichment = companyDoc;
+        } else {
+          speakerDoc.companyEnrichment = null;
+        }
+      }
+
+      return speakerDoc;
+    });
+  }
+
+  return doc;
 }
 
 function buildPersonDocument(

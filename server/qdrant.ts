@@ -2,6 +2,7 @@ import { QdrantClient } from "@qdrant/js-client-rest";
 import { storage } from "./storage";
 import { log } from "./index";
 import type { SxswEvent, SpeakerEnrichment } from "@shared/schema";
+import { vectorizationConfig, qdrantFilterableFields } from "./event-document-config";
 
 const COLLECTION_NAME = "sxsw-events-2026";
 const VECTOR_SIZE = 1536;
@@ -66,57 +67,43 @@ async function generateEmbedding(text: string): Promise<number[]> {
   return data.data[0].embedding;
 }
 
-function buildVectorizableText(
+export function buildVectorizableText(
   event: SxswEvent,
   speakerEnrichments: Map<string, SpeakerEnrichment>,
 ): string {
+  const config = vectorizationConfig;
   const parts: string[] = [];
 
-  parts.push(`Event: ${event.title}`);
-
-  if (event.description) {
-    parts.push(`Description: ${event.description}`);
+  for (const fieldDef of config.preFields) {
+    if (!fieldDef.enabled) continue;
+    const value = (event as any)[fieldDef.field];
+    if (value) {
+      parts.push(`${fieldDef.label}: ${value}`);
+    }
   }
 
   if (event.speakers && event.speakers.length > 0) {
     for (const speaker of event.speakers) {
       const speakerParts: string[] = [];
-      speakerParts.push(`Speaker: ${speaker.name}`);
 
-      if (speaker.company) {
-        speakerParts.push(`Company: ${speaker.company}`);
-      }
-
-      if (speaker.title) {
-        speakerParts.push(`Title: ${speaker.title}`);
-      }
-
-      if (speaker.bio) {
-        speakerParts.push(`Bio: ${speaker.bio}`);
-      }
-
-      if (speaker.speakerType) {
-        speakerParts.push(`Role: ${speaker.speakerType}`);
+      for (const fieldDef of config.speakerFields) {
+        if (!fieldDef.enabled) continue;
+        const value = (speaker as any)[fieldDef.field];
+        if (value) {
+          speakerParts.push(`${fieldDef.label}: ${value}`);
+        }
       }
 
       const enrichmentKey = `${speaker.name}|||${speaker.company || ""}`;
       const enrichment = speakerEnrichments.get(enrichmentKey);
 
       if (enrichment) {
-        if (enrichment.summary) {
-          speakerParts.push(`Speaker Details: ${enrichment.summary}`);
-        }
-        if (enrichment.keyInterests) {
-          speakerParts.push(`Key Interests: ${enrichment.keyInterests}`);
-        }
-        if (enrichment.personLocation) {
-          speakerParts.push(`Location: ${enrichment.personLocation}`);
-        }
-        if (enrichment.companySummary) {
-          speakerParts.push(`Company Details: ${enrichment.companySummary}`);
-        }
-        if (enrichment.companyLocation) {
-          speakerParts.push(`Company Location: ${enrichment.companyLocation}`);
+        for (const fieldDef of config.enrichmentFields) {
+          if (!fieldDef.enabled) continue;
+          const value = (enrichment as any)[fieldDef.field];
+          if (value) {
+            speakerParts.push(`${fieldDef.label}: ${value}`);
+          }
         }
       }
 
@@ -124,24 +111,24 @@ function buildVectorizableText(
     }
   }
 
-  if (event.presentedBy) {
-    parts.push(`Presented by: ${event.presentedBy}`);
+  for (const fieldDef of config.postFields) {
+    if (!fieldDef.enabled) continue;
+    const value = (event as any)[fieldDef.field];
+    if (value) {
+      parts.push(`${fieldDef.label}: ${value}`);
+    }
   }
 
-  if (event.tracks && event.tracks.length > 0) {
-    parts.push(`Tracks: ${event.tracks.join(", ")}`);
+  if (config.trackFields.enabled && event.tracks && event.tracks.length > 0) {
+    parts.push(`${config.trackFields.label}: ${event.tracks.join(", ")}`);
   }
 
-  if (event.tags && event.tags.length > 0) {
-    parts.push(`Tags: ${event.tags.join(", ")}`);
-  }
-
-  if (event.eventType) {
-    parts.push(`Event Type: ${event.eventType}`);
+  if (config.tagFields.enabled && event.tags && event.tags.length > 0) {
+    parts.push(`${config.tagFields.label}: ${event.tags.join(", ")}`);
   }
 
   const text = parts.join("\n");
-  return text.substring(0, 8000);
+  return text.substring(0, config.maxLength);
 }
 
 function buildQdrantPayload(
@@ -201,7 +188,7 @@ function buildQdrantPayload(
     tracks: event.tracks || [],
     tags: event.tags || [],
     speaker_names: speakerNames,
-    company_names: [...new Set(companyNames)],
+    company_names: Array.from(new Set(companyNames)),
     speakers: speakerDetails,
     searchable_text: buildVectorizableText(event, speakerEnrichments),
   };
@@ -230,18 +217,7 @@ export async function ensureCollection(): Promise<void> {
     log(`Collection "${COLLECTION_NAME}" already exists.`, "qdrant");
   }
 
-  const indexFields = [
-    { field: "tracks", schema: "keyword" as const },
-    { field: "event_type", schema: "keyword" as const },
-    { field: "tags", schema: "keyword" as const },
-    { field: "date", schema: "keyword" as const },
-    { field: "venue", schema: "keyword" as const },
-    { field: "venue_building", schema: "keyword" as const },
-    { field: "source", schema: "keyword" as const },
-    { field: "speaker_names", schema: "keyword" as const },
-    { field: "company_names", schema: "keyword" as const },
-    { field: "searchable_text", schema: "text" as const },
-  ];
+  const indexFields = qdrantFilterableFields;
 
   for (const { field, schema } of indexFields) {
     try {
