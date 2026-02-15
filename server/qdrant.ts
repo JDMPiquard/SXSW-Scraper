@@ -294,21 +294,21 @@ export async function uploadEventToQdrant(event: SxswEvent): Promise<string> {
 }
 
 function generateDeterministicId(eventId: string): string {
-  let hash = 0;
-  for (let i = 0; i < eventId.length; i++) {
-    const char = eventId.charCodeAt(i);
-    hash = (hash << 5) - hash + char;
-    hash |= 0;
-  }
-
-  const hexParts = [
-    ((hash >>> 0) & 0xffffffff).toString(16).padStart(8, "0"),
+  const hex = [
+    (simpleHash(eventId, 0) >>> 0).toString(16).padStart(8, "0"),
     (simpleHash(eventId, 1) >>> 0).toString(16).padStart(8, "0"),
     (simpleHash(eventId, 2) >>> 0).toString(16).padStart(8, "0"),
     (simpleHash(eventId, 3) >>> 0).toString(16).padStart(8, "0"),
   ];
 
-  return `${hexParts[0]}${hexParts[1]}-${hexParts[2].substring(0, 4)}-4${hexParts[2].substring(5, 8)}-${hexParts[3].substring(0, 4)}-${hexParts[3]}${hexParts[0].substring(0, 4)}${hexParts[1].substring(0, 4)}`;
+  const all = hex.join("");
+  return [
+    all.substring(0, 8),
+    all.substring(8, 12),
+    "4" + all.substring(13, 16),
+    "a" + all.substring(17, 20),
+    all.substring(20, 32),
+  ].join("-");
 }
 
 function simpleHash(str: string, seed: number): number {
@@ -362,6 +362,7 @@ export async function uploadAllEventsToQdrant(): Promise<{
   let total = 0;
 
   try {
+    qdrantClient = null;
     await ensureCollection();
 
     const events = await storage.getQdrantUnuploadedEvents();
