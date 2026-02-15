@@ -19,6 +19,9 @@ import {
   ChevronRight,
   X,
   SlidersHorizontal,
+  Building2,
+  User,
+  AlertCircle,
 } from "lucide-react";
 import { Link } from "wouter";
 import type { SxswEvent } from "@shared/schema";
@@ -33,6 +36,19 @@ interface QdrantResult {
 interface QdrantSearchResponse {
   success: boolean;
   results: QdrantResult[];
+}
+
+interface R2Result {
+  type: "event" | "person" | "company" | "unknown";
+  score: number;
+  data: any;
+  filename?: string;
+}
+
+interface R2SearchResponse {
+  success: boolean;
+  results: R2Result[];
+  response?: string;
 }
 
 interface QdrantFilters {
@@ -68,19 +84,19 @@ function MatchBadge({ score }: { score: number }) {
   );
 }
 
-function EventRow({ event, score, onClick }: { event: SxswEvent; score: number; onClick: () => void }) {
+function EventRow({ event, score, onClick, testIdPrefix }: { event: SxswEvent; score: number; onClick: () => void; testIdPrefix?: string }) {
   const venueDisplay = formatVenueDisplay(event);
 
   return (
     <div
       className="flex items-center gap-3 p-3 rounded-md hover-elevate cursor-pointer"
       onClick={onClick}
-      data-testid={`card-event-${event.eventId}`}
+      data-testid={`${testIdPrefix || "card"}-event-${event.eventId}`}
     >
       <Calendar className="w-4 h-4 text-muted-foreground shrink-0" />
       <div className="flex-1 min-w-0">
         <div className="flex items-center gap-2 flex-wrap">
-          <span className="text-sm font-medium truncate" data-testid="text-search-result-title">{event.title}</span>
+          <span className="text-sm font-medium truncate">{event.title}</span>
           {event.source === "EDU" && (
             <Badge variant="outline" className="text-xs">EDU</Badge>
           )}
@@ -115,6 +131,57 @@ function EventRow({ event, score, onClick }: { event: SxswEvent; score: number; 
       <ChevronRight className="w-4 h-4 text-muted-foreground shrink-0" />
     </div>
   );
+}
+
+function R2ResultRow({ result, onClick }: { result: R2Result; onClick: () => void }) {
+  if (result.type === "event" && result.data) {
+    const event = result.data as SxswEvent;
+    return <EventRow event={event} score={result.score} onClick={onClick} testIdPrefix="r2" />;
+  }
+
+  if (result.type === "person" && result.data) {
+    const { speaker, events } = result.data;
+    return (
+      <div
+        className="flex items-center gap-3 p-3 rounded-md hover-elevate cursor-pointer"
+        onClick={onClick}
+        data-testid={`r2-person-${speaker?.name?.substring(0, 20).replace(/\s/g, "-")}`}
+      >
+        <User className="w-4 h-4 text-muted-foreground shrink-0" />
+        <div className="flex-1 min-w-0">
+          <span className="text-sm font-medium truncate">{speaker?.name || "Unknown"}</span>
+          <div className="flex items-center gap-3 text-xs text-muted-foreground mt-0.5 flex-wrap">
+            {speaker?.company && <span>{speaker.company}</span>}
+            {events?.length > 0 && <span>{events.length} event{events.length !== 1 ? "s" : ""}</span>}
+          </div>
+        </div>
+        <MatchBadge score={result.score} />
+      </div>
+    );
+  }
+
+  if (result.type === "company" && result.data) {
+    const { company, speakers, events } = result.data;
+    return (
+      <div
+        className="flex items-center gap-3 p-3 rounded-md hover-elevate cursor-pointer"
+        onClick={onClick}
+        data-testid={`r2-company-${String(company).substring(0, 20).replace(/\s/g, "-")}`}
+      >
+        <Building2 className="w-4 h-4 text-muted-foreground shrink-0" />
+        <div className="flex-1 min-w-0">
+          <span className="text-sm font-medium truncate">{company}</span>
+          <div className="flex items-center gap-3 text-xs text-muted-foreground mt-0.5 flex-wrap">
+            {speakers?.length > 0 && <span>{speakers.length} speaker{speakers.length !== 1 ? "s" : ""}</span>}
+            {events?.length > 0 && <span>{events.length} event{events.length !== 1 ? "s" : ""}</span>}
+          </div>
+        </div>
+        <MatchBadge score={result.score} />
+      </div>
+    );
+  }
+
+  return null;
 }
 
 function MultiSelectFilter({
@@ -213,6 +280,58 @@ function SourceFilter({
   );
 }
 
+function ResultsColumn({
+  title,
+  subtitle,
+  isLoading,
+  isError,
+  errorMessage,
+  children,
+  resultCount,
+  testId,
+}: {
+  title: string;
+  subtitle: string;
+  isLoading: boolean;
+  isError: boolean;
+  errorMessage?: string;
+  children: React.ReactNode;
+  resultCount?: number;
+  testId: string;
+}) {
+  return (
+    <div className="flex-1 min-w-0 space-y-2" data-testid={testId}>
+      <div className="flex items-center justify-between gap-2 flex-wrap">
+        <div>
+          <h2 className="text-sm font-semibold">{title}</h2>
+          <p className="text-xs text-muted-foreground">{subtitle}</p>
+        </div>
+        {resultCount !== undefined && !isLoading && !isError && (
+          <Badge variant="secondary">{resultCount}</Badge>
+        )}
+      </div>
+
+      {isLoading && (
+        <div className="flex items-center justify-center py-8 gap-2">
+          <Loader2 className="w-4 h-4 animate-spin text-muted-foreground" />
+          <p className="text-xs text-muted-foreground">Searching...</p>
+        </div>
+      )}
+
+      {isError && (
+        <Card className="p-3 border-destructive">
+          <p className="text-xs text-destructive flex items-center gap-1.5">
+            <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+            {errorMessage || "Search failed"}
+          </p>
+        </Card>
+      )}
+
+      {!isLoading && !isError && children}
+    </div>
+  );
+}
+
 export default function AiSearchPage() {
   const [searchInput, setSearchInput] = useState("");
   const [filters, setFilters] = useState<QdrantFilters>(emptyFilters);
@@ -226,7 +345,7 @@ export default function AiSearchPage() {
 
   const filterOptions = filterOptionsQuery.data;
 
-  const searchMutation = useMutation({
+  const qdrantMutation = useMutation({
     mutationFn: async ({ query, appliedFilters }: { query: string; appliedFilters: QdrantFilters }) => {
       const body: any = { query, limit: 30 };
       if (appliedFilters.tracks.length > 0) body.tracks = appliedFilters.tracks;
@@ -239,12 +358,20 @@ export default function AiSearchPage() {
     },
   });
 
+  const r2Mutation = useMutation({
+    mutationFn: async ({ query }: { query: string }) => {
+      const res = await apiRequest("POST", "/api/ai-search", { query, maxResults: 30 });
+      return (await res.json()) as R2SearchResponse;
+    },
+  });
+
   const handleSearch = useCallback(() => {
     const trimmed = searchInput.trim();
     if (!trimmed) return;
     setHasSearched(true);
-    searchMutation.mutate({ query: trimmed, appliedFilters: filters });
-  }, [searchInput, filters, searchMutation]);
+    qdrantMutation.mutate({ query: trimmed, appliedFilters: filters });
+    r2Mutation.mutate({ query: trimmed });
+  }, [searchInput, filters, qdrantMutation, r2Mutation]);
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === "Enter") handleSearch();
@@ -269,18 +396,28 @@ export default function AiSearchPage() {
     filters.dates.length +
     (filters.source ? 1 : 0);
 
-  const results = searchMutation.data?.results || [];
-  const eventResults = results.filter((r) => r.event);
+  const qdrantResults = (qdrantMutation.data?.results || []).filter((r) => r.event);
+  const r2Results = r2Mutation.data?.results || [];
 
-  const handleResultClick = (r: QdrantResult) => {
-    if (r.event) {
-      dialogState.handleEventClick(r.event);
+  const handleQdrantClick = (r: QdrantResult) => {
+    if (r.event) dialogState.handleEventClick(r.event);
+  };
+
+  const handleR2Click = (r: R2Result) => {
+    if (r.type === "event" && r.data) {
+      dialogState.handleEventClick(r.data as SxswEvent);
+    } else if (r.type === "person" && r.data?.speaker?.name) {
+      dialogState.handleSpeakerClick(r.data.speaker.name);
+    } else if (r.type === "company" && r.data?.company) {
+      dialogState.handleCompanyClick(r.data.company);
     }
   };
 
+  const isSearching = qdrantMutation.isPending || r2Mutation.isPending;
+
   return (
     <div className="min-h-screen bg-background">
-      <div className="max-w-3xl mx-auto px-4 py-6 space-y-4">
+      <div className="max-w-7xl mx-auto px-4 py-6 space-y-4">
         <div className="flex items-center gap-3">
           <Link href="/">
             <Button variant="ghost" size="icon" data-testid="button-back-home">
@@ -292,7 +429,7 @@ export default function AiSearchPage() {
               Search SXSW 2026
             </h1>
             <p className="text-xs text-muted-foreground">
-              Semantic search powered by Qdrant
+              Compare results: Qdrant semantic search vs R2 AI search
             </p>
           </div>
         </div>
@@ -317,10 +454,10 @@ export default function AiSearchPage() {
           </Button>
           <Button
             onClick={handleSearch}
-            disabled={searchMutation.isPending || !searchInput.trim()}
+            disabled={isSearching || !searchInput.trim()}
             data-testid="button-ai-search"
           >
-            {searchMutation.isPending ? (
+            {isSearching ? (
               <Loader2 className="w-4 h-4 animate-spin" />
             ) : (
               <Search className="w-4 h-4" />
@@ -335,6 +472,7 @@ export default function AiSearchPage() {
               <span className="text-sm font-medium flex items-center gap-1.5">
                 <SlidersHorizontal className="w-3.5 h-3.5" />
                 Filters
+                <span className="text-xs text-muted-foreground font-normal">(Qdrant only)</span>
               </span>
               {activeFilterCount > 0 && (
                 <Button variant="ghost" size="sm" onClick={clearFilters} data-testid="button-clear-filters">
@@ -465,57 +603,73 @@ export default function AiSearchPage() {
           </div>
         )}
 
-        {searchMutation.isPending && (
-          <div className="flex items-center justify-center py-8 gap-2">
-            <Loader2 className="w-5 h-5 animate-spin text-muted-foreground" />
-            <p className="text-sm text-muted-foreground">Searching...</p>
-          </div>
-        )}
-
-        {searchMutation.isError && (
-          <Card className="p-3 border-destructive">
-            <p className="text-sm text-destructive" data-testid="text-search-error">
-              Search failed: {searchMutation.error?.message || "Unknown error"}
-            </p>
-          </Card>
-        )}
-
-        {hasSearched && !searchMutation.isPending && (
-          <div className="space-y-2">
-            {eventResults.length > 0 && (
-              <>
-                <p className="text-sm text-muted-foreground" data-testid="text-results-heading">
-                  {eventResults.length} result{eventResults.length !== 1 ? "s" : ""}
-                  {activeFilterCount > 0 && " (filtered)"}
-                </p>
-
+        {hasSearched && (
+          <div className="flex gap-4 flex-col lg:flex-row">
+            <ResultsColumn
+              title="Qdrant"
+              subtitle="Semantic vector search"
+              isLoading={qdrantMutation.isPending}
+              isError={qdrantMutation.isError}
+              errorMessage={qdrantMutation.error?.message}
+              resultCount={qdrantResults.length}
+              testId="column-qdrant-results"
+            >
+              {qdrantResults.length > 0 ? (
                 <Card>
                   <div className="divide-y">
-                    {eventResults.map((r) => (
+                    {qdrantResults.map((r) => (
                       <EventRow
                         key={r.event!.eventId}
                         event={r.event!}
                         score={r.score}
-                        onClick={() => handleResultClick(r)}
+                        onClick={() => handleQdrantClick(r)}
+                        testIdPrefix="qdrant"
                       />
                     ))}
                   </div>
                 </Card>
-              </>
-            )}
+              ) : (
+                <p className="text-sm text-muted-foreground text-center py-6">
+                  No results found.{activeFilterCount > 0 ? " Try adjusting your filters." : ""}
+                </p>
+              )}
+            </ResultsColumn>
 
-            {eventResults.length === 0 && (
-              <p className="text-sm text-muted-foreground text-center py-6">
-                No results found. Try a different search term{activeFilterCount > 0 ? " or adjust your filters" : ""}.
-              </p>
-            )}
+            <ResultsColumn
+              title="R2 / Cloudflare AI"
+              subtitle="AutoRAG document search"
+              isLoading={r2Mutation.isPending}
+              isError={r2Mutation.isError}
+              errorMessage={r2Mutation.error?.message}
+              resultCount={r2Results.length}
+              testId="column-r2-results"
+            >
+              {r2Results.length > 0 ? (
+                <Card>
+                  <div className="divide-y">
+                    {r2Results.map((r, i) => (
+                      <R2ResultRow
+                        key={`${r.type}-${r.filename || i}`}
+                        result={r}
+                        onClick={() => handleR2Click(r)}
+                      />
+                    ))}
+                  </div>
+                </Card>
+              ) : (
+                <p className="text-sm text-muted-foreground text-center py-6">
+                  No results found.
+                </p>
+              )}
+            </ResultsColumn>
           </div>
         )}
 
-        {!hasSearched && !searchMutation.isPending && !searchMutation.isError && (
+        {!hasSearched && !isSearching && (
           <div className="flex flex-col items-center justify-center py-12 gap-3 text-muted-foreground">
             <Search className="w-10 h-10 opacity-20" />
             <p className="text-sm">Search for topics, speakers, or event types</p>
+            <p className="text-xs">Results from both Qdrant and R2 will appear side by side</p>
             <div className="flex flex-wrap justify-center gap-2 mt-1">
               {["AI and machine learning", "Music showcases", "Film screenings", "Startup pitch"].map((suggestion) => (
                 <Button
@@ -525,7 +679,8 @@ export default function AiSearchPage() {
                   onClick={() => {
                     setSearchInput(suggestion);
                     setHasSearched(true);
-                    searchMutation.mutate({ query: suggestion, appliedFilters: filters });
+                    qdrantMutation.mutate({ query: suggestion, appliedFilters: filters });
+                    r2Mutation.mutate({ query: suggestion });
                   }}
                   data-testid={`button-suggestion-${suggestion.substring(0, 15).replace(/\s/g, "-")}`}
                 >
