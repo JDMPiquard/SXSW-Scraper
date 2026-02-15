@@ -323,6 +323,24 @@ export default function Dashboard() {
   const [filterSource, setFilterSource] = useState<string | null>(null);
   const dialogState = useDialogState();
 
+  const [qdrantQuery, setQdrantQuery] = useState("");
+  const [qdrantResultLimit, setQdrantResultLimit] = useState(10);
+  const qdrantSearchMutation = useMutation({
+    mutationFn: async (query: string) => {
+      const res = await apiRequest("POST", "/api/qdrant/search", {
+        query,
+        limit: qdrantResultLimit,
+      });
+      return (await res.json()) as {
+        success: boolean;
+        results: { score: number; event: SxswEvent | null; payload?: any }[];
+      };
+    },
+    onError: (err: Error) => {
+      toast({ title: "Qdrant Search Error", description: err.message, variant: "destructive" });
+    },
+  });
+
   const eventsQuery = useQuery<SxswEvent[]>({
     queryKey: ["/api/events"],
     refetchInterval: 5000,
@@ -756,6 +774,183 @@ export default function Dashboard() {
             onClick={() => { setBrowseType("eventTypes"); setBrowseOpen(true); }}
           />
         </div>
+
+        <Card className="p-4 space-y-4">
+          <div className="flex items-center gap-2 flex-wrap">
+            <Database className="w-5 h-5 text-muted-foreground" />
+            <h2 className="text-lg font-semibold">Qdrant Search</h2>
+            <span className="text-sm text-muted-foreground">Semantic vector search across events</span>
+          </div>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (qdrantQuery.trim()) qdrantSearchMutation.mutate(qdrantQuery.trim());
+            }}
+            className="flex items-center gap-2 flex-wrap"
+          >
+            <div className="relative flex-1 min-w-[200px]">
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+              <Input
+                placeholder="Try: 'AI panels about healthcare' or 'music industry networking'..."
+                value={qdrantQuery}
+                onChange={(e) => setQdrantQuery(e.target.value)}
+                className="pl-9"
+                data-testid="input-qdrant-search"
+              />
+            </div>
+            <select
+              value={qdrantResultLimit}
+              onChange={(e) => setQdrantResultLimit(Number(e.target.value))}
+              className="h-9 rounded-md border bg-background px-3 text-sm"
+              data-testid="select-qdrant-limit"
+            >
+              <option value={5}>5 results</option>
+              <option value={10}>10 results</option>
+              <option value={20}>20 results</option>
+              <option value={50}>50 results</option>
+            </select>
+            <Button
+              type="submit"
+              disabled={!qdrantQuery.trim() || qdrantSearchMutation.isPending || !qdrantStatus?.configured}
+              data-testid="button-qdrant-search"
+            >
+              {qdrantSearchMutation.isPending ? (
+                <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+              ) : (
+                <Search className="w-4 h-4 mr-2" />
+              )}
+              Search
+            </Button>
+            {qdrantSearchMutation.data && (
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={() => { qdrantSearchMutation.reset(); setQdrantQuery(""); }}
+                data-testid="button-qdrant-clear"
+              >
+                <X className="w-4 h-4" />
+              </Button>
+            )}
+          </form>
+          {!qdrantStatus?.configured && (
+            <p className="text-sm text-muted-foreground">
+              Qdrant is not configured. Set QDRANT_URL, QDRANT_API_KEY, and OPENAI_API_KEY to enable search.
+            </p>
+          )}
+          {qdrantSearchMutation.isPending && (
+            <div className="flex items-center justify-center py-8">
+              <Loader2 className="w-6 h-6 animate-spin text-muted-foreground" />
+            </div>
+          )}
+          {qdrantSearchMutation.data && !qdrantSearchMutation.isPending && (
+            <div className="space-y-2">
+              <p className="text-sm text-muted-foreground">
+                {qdrantSearchMutation.data.results.length} result{qdrantSearchMutation.data.results.length !== 1 ? "s" : ""} found
+              </p>
+              <ScrollArea className="max-h-[50vh]">
+                <div className="space-y-2">
+                  {qdrantSearchMutation.data.results.map((result, idx) => {
+                    const event = result.event;
+                    if (!event) return null;
+                    const venueDisplay = formatVenueDisplay(event);
+                    const scorePercent = Math.round(result.score * 100);
+                    return (
+                      <Card
+                        key={event.id || idx}
+                        className="p-4 hover-elevate cursor-pointer"
+                        onClick={() => dialogState.handleEventClick(event)}
+                        data-testid={`card-qdrant-result-${idx}`}
+                      >
+                        <div className="flex items-start gap-3">
+                          <div className="flex flex-col items-center gap-1 shrink-0 w-12">
+                            <span className="text-lg font-semibold tabular-nums">{scorePercent}%</span>
+                            <span className="text-[10px] text-muted-foreground uppercase tracking-wide">match</span>
+                          </div>
+                          <div className="flex-1 min-w-0 space-y-1.5">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <h3 className="text-sm font-medium leading-snug truncate max-w-md">
+                                {event.title}
+                              </h3>
+                              {event.source === "UNOFFICIAL" && (
+                                <Badge variant="outline" className="text-xs shrink-0 border-chart-3 text-chart-3">
+                                  Unofficial
+                                </Badge>
+                              )}
+                              {event.eventType && (
+                                <Badge variant="secondary" className="text-xs shrink-0">
+                                  {event.eventType}
+                                </Badge>
+                              )}
+                            </div>
+                            <div className="flex items-center gap-4 flex-wrap text-xs text-muted-foreground">
+                              {event.date && (
+                                <span className="flex items-center gap-1">
+                                  <Calendar className="w-3 h-3" />
+                                  {event.date}
+                                </span>
+                              )}
+                              {event.startTime && (
+                                <span className="flex items-center gap-1">
+                                  <Clock className="w-3 h-3" />
+                                  {event.startTime}
+                                  {event.endTime && ` - ${event.endTime}`}
+                                </span>
+                              )}
+                              {venueDisplay && (
+                                <button
+                                  className="flex items-center gap-1 text-primary hover:underline underline-offset-2"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    dialogState.handleVenueClick(event);
+                                  }}
+                                  data-testid={`button-qdrant-venue-${idx}`}
+                                >
+                                  <MapPin className="w-3 h-3" />
+                                  {venueDisplay}
+                                </button>
+                              )}
+                              {event.speakers && event.speakers.length > 0 && (
+                                <span className="flex items-center gap-1">
+                                  <Users className="w-3 h-3" />
+                                  {event.speakers.map(s => s.name).join(", ")}
+                                </span>
+                              )}
+                            </div>
+                            {event.description && (
+                              <p className="text-xs text-muted-foreground line-clamp-2">
+                                {event.description}
+                              </p>
+                            )}
+                            {event.tags && event.tags.length > 0 && (
+                              <div className="flex gap-1 flex-wrap">
+                                {event.tags.slice(0, 5).map((tag) => (
+                                  <Badge key={tag} variant="outline" className="text-xs">
+                                    {tag}
+                                  </Badge>
+                                ))}
+                                {event.tags.length > 5 && (
+                                  <span className="text-xs text-muted-foreground">
+                                    +{event.tags.length - 5} more
+                                  </span>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                          <ChevronRight className="w-4 h-4 text-muted-foreground shrink-0" />
+                        </div>
+                      </Card>
+                    );
+                  })}
+                  {qdrantSearchMutation.data.results.length === 0 && (
+                    <div className="text-center py-8">
+                      <p className="text-sm text-muted-foreground">No results found. Try a different query.</p>
+                    </div>
+                  )}
+                </div>
+              </ScrollArea>
+            </div>
+          )}
+        </Card>
 
         <div>
           <div className="flex items-center justify-between gap-4 mb-4 flex-wrap">
