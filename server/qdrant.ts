@@ -10,11 +10,20 @@ const EMBEDDING_MODEL = "text-embedding-3-small";
 
 let qdrantClient: QdrantClient | null = null;
 
+function getQdrantApiKey(): string | undefined {
+  let apiKey = process.env.QDRANT_API_KEY;
+  if (!apiKey) return undefined;
+  if (!apiKey.startsWith('eyJ') && apiKey.startsWith('yJ')) {
+    apiKey = 'e' + apiKey;
+  }
+  return apiKey;
+}
+
 function getQdrantClient(): QdrantClient {
   if (qdrantClient) return qdrantClient;
 
   const url = process.env.QDRANT_URL;
-  const apiKey = process.env.QDRANT_API_KEY;
+  const apiKey = getQdrantApiKey();
 
   if (!url) {
     throw new Error("QDRANT_URL not configured.");
