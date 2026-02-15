@@ -1,13 +1,13 @@
 # SXSW Event Scraper
 
 ## Overview
-A full-stack application that scrapes all events from the official SXSW 2026 schedule (schedule.sxsw.com), stores them in PostgreSQL, and uploads individual event JSON files to Cloudflare R2 for AI search. Features interactive venue maps and AI-powered speaker enrichment via Perplexity API.
+A full-stack application that scrapes all events from the official SXSW 2026 schedule (schedule.sxsw.com), stores them in PostgreSQL, and uploads individual event JSON files to Cloudflare R2 for AI search. Features interactive venue maps, AI-powered speaker enrichment via Perplexity API, and Qdrant vector database integration for semantic search with hybrid filtering.
 
 ## Architecture
 - **Frontend**: React + Vite + TanStack Query dashboard at port 5000
 - **Backend**: Express.js API server
 - **Database**: PostgreSQL (Neon-backed via Replit)
-- **External**: Cloudflare R2 (S3-compatible) for event file storage, Perplexity API for speaker enrichment
+- **External**: Cloudflare R2 (S3-compatible) for event file storage, Perplexity API for speaker enrichment, Qdrant Cloud for vector search, OpenAI for embeddings
 
 ## Key Technical Details
 
@@ -57,7 +57,7 @@ Currently targeting SXSW 2026.
 - Page content is prepared by stripping HTML to text, truncating to 8000 chars
 
 ### Database Schema
-- `sxsw_events` - Main events table with title, description, speakers (JSONB with name/title/company/bio/entityId/speakerType), tags, tracks, venue, dates, source (SXSW, EDU, or UNOFFICIAL), R2 upload status
+- `sxsw_events` - Main events table with title, description, speakers (JSONB with name/title/company/bio/entityId/speakerType), tags, tracks, venue, dates, source (SXSW, EDU, or UNOFFICIAL), R2 upload status, Qdrant upload status (qdrantUploaded, qdrantPointId)
 - `scrape_jobs` - Tracks scraping progress (status, counts, errors)
 - `speaker_enrichments` - Caches Perplexity AI enrichment data per speaker (summary, companySummary, personLocation, companyLocation, keyInterests, linkedinUrl, companyWebsite, citations)
 - `users` - Default user table (unused)
@@ -75,6 +75,17 @@ Currently targeting SXSW 2026.
 Each event is uploaded as `sxsw-events/{eventId}.json` to Cloudflare R2 using S3-compatible API.
 Requires: R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET_NAME
 
+### Qdrant Vector Database Integration (`server/qdrant.ts`)
+Alternative/complementary search backend using Qdrant for vectorized semantic search with hybrid filtering.
+- **Embedding model**: OpenAI `text-embedding-3-small` (1536 dimensions)
+- **Collection**: `sxsw-events-2026` with cosine distance metric
+- **Rich text vectorization**: Combines event title, description, speaker names/bios, company names, speaker enrichment summaries, and company enrichment summaries into a single text for embedding
+- **Filterable payload fields** (indexed in Qdrant): tracks, event_type, tags, date, venue, venue_building, source, speaker_names, company_names, searchable_text (full-text index)
+- **Deterministic point IDs**: Generated from event IDs via UUID v5 for idempotent uploads
+- **Hybrid search**: Combines vector similarity with Qdrant payload filters
+- **DB tracking**: `qdrantUploaded` boolean and `qdrantPointId` text fields on sxsw_events table
+- Requires: QDRANT_URL, QDRANT_API_KEY, OPENAI_API_KEY secrets
+
 ### API Endpoints
 - `GET /api/events` - List all scraped events (paginated with search/filter)
 - `GET /api/events/:id` - Get single event
@@ -88,6 +99,10 @@ Requires: R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET_NAME
 - `GET /api/companies/search?company=X` - Search company: returns speakers, events, and enrichment data
 - `POST /api/companies/enrich` - Trigger Perplexity enrichment for a company (summary, website, location, products)
 - `POST /api/ai-search` - Proxy to Cloudflare AI Search (body: `{ query: string, maxResults?: number }`)
+- `GET /api/qdrant/status` - Check Qdrant configuration and collection status
+- `POST /api/qdrant/upload-all` - Vectorize and upload all un-uploaded events to Qdrant
+- `POST /api/qdrant/ensure-collection` - Create/verify Qdrant collection with indexes
+- `POST /api/qdrant/search` - Semantic search via Qdrant (body: `{ query, limit?, filters? }`)
 
 ### Mobile API Endpoints (for external mobile app consumption)
 All mobile endpoints are under `/api/mobile/` and return paginated, filterable JSON responses.

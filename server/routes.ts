@@ -5,6 +5,7 @@ import type { SxswEvent, SpeakerInfo } from "@shared/schema";
 import { startScraping, isScrapingActive } from "./scraper";
 import { startUnofficialScraping, isUnofficialScrapingActive, cancelUnofficialScraping } from "./unofficial-scraper";
 import { uploadAllToR2, uploadAllEventsToR2, uploadAllPeopleToR2, uploadAllCompaniesToR2, isR2Configured, getLastSyncResult } from "./r2";
+import { isQdrantConfigured, isQdrantUrlConfigured, hasQdrantApiKey, ensureCollection, getCollectionInfo, uploadAllToQdrant, searchQdrant, getLastQdrantSyncResult } from "./qdrant";
 import { enrichSpeaker, enrichCompany, isPerplexityConfigured } from "./perplexity";
 import { registerMobileRoutes } from "./mobile-routes";
 import { setupSwagger } from "./swagger";
@@ -577,6 +578,123 @@ export async function registerRoutes(
       const result = await uploadAllCompaniesToR2();
       res.json(result);
     } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  app.get("/api/qdrant/status", async (_req, res) => {
+    try {
+      const configured = isQdrantConfigured();
+      const urlConfigured = isQdrantUrlConfigured();
+      const hasOpenAiKey = !!process.env.OPENAI_API_KEY;
+      const hasApiKey = hasQdrantApiKey();
+      let collectionInfo = null;
+      let qdrantUploadedCount = 0;
+
+      if (urlConfigured && hasApiKey) {
+        try {
+          collectionInfo = await getCollectionInfo();
+        } catch {}
+      }
+
+      try {
+        qdrantUploadedCount = await storage.getQdrantUploadedCount();
+      } catch {}
+
+      res.json({
+        configured,
+        urlConfigured,
+        hasApiKey,
+        hasOpenAiKey,
+        collectionInfo,
+        qdrantUploadedCount,
+        lastSync: getLastQdrantSyncResult(),
+      });
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  app.post("/api/qdrant/ensure-collection", async (_req, res) => {
+    try {
+      if (!isQdrantUrlConfigured()) {
+        return res.status(400).json({
+          message: "Qdrant is not configured. Set QDRANT_URL and QDRANT_API_KEY.",
+        });
+      }
+      await ensureCollection();
+      const info = await getCollectionInfo();
+      res.json({ message: "Collection ready", collectionInfo: info });
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  app.post("/api/qdrant/upload-all", async (_req, res) => {
+    try {
+      if (!isQdrantConfigured()) {
+        return res.status(400).json({
+          message: "Qdrant is not fully configured. Set QDRANT_URL, QDRANT_API_KEY, and OPENAI_API_KEY.",
+        });
+      }
+      const result = await uploadAllToQdrant();
+      res.json(result);
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  app.post("/api/qdrant/search", async (req, res) => {
+    try {
+      if (!isQdrantConfigured()) {
+        return res.status(400).json({
+          message: "Qdrant is not configured.",
+        });
+      }
+
+      const { query, limit, tracks, eventTypes, tags, dates, venues, source } = req.body;
+      if (!query || typeof query !== "string") {
+        return res.status(400).json({ message: "query is required" });
+      }
+
+      const results = await searchQdrant({
+        query,
+        limit: limit || 20,
+        tracks,
+        eventTypes,
+        tags,
+        dates,
+        venues,
+        source,
+      });
+
+      const enrichedResults = [];
+      for (const result of results) {
+        const eventId = result.payload?.event_id;
+        if (eventId) {
+          const event = await storage.getEventByEventId(eventId);
+          if (event) {
+            const enriched = await enrichEventSpeakers(event);
+            enrichedResults.push({
+              score: result.score,
+              event: enriched,
+            });
+          } else {
+            enrichedResults.push({
+              score: result.score,
+              event: null,
+              payload: result.payload,
+            });
+          }
+        }
+      }
+
+      res.json({
+        success: true,
+        results: enrichedResults,
+      });
+    } catch (err: any) {
+      console.error("Qdrant search error:", err);
       res.status(500).json({ message: err.message });
     }
   });

@@ -331,6 +331,7 @@ export default function Dashboard() {
   const statsQuery = useQuery<{
     totalEvents: number;
     uploadedEvents: number;
+    qdrantUploadedEvents: number;
     uniqueTracks: number;
     uniqueTypes: number;
     uniquePresenters: number;
@@ -352,6 +353,24 @@ export default function Dashboard() {
     } | null;
   }>({
     queryKey: ["/api/r2/status"],
+    refetchInterval: 10000,
+  });
+
+  const qdrantStatusQuery = useQuery<{
+    configured: boolean;
+    urlConfigured: boolean;
+    hasApiKey: boolean;
+    hasOpenAiKey: boolean;
+    collectionInfo: any;
+    qdrantUploadedCount: number;
+    lastSync: {
+      uploaded: number;
+      errors: number;
+      total: number;
+      syncedAt: string;
+    } | null;
+  }>({
+    queryKey: ["/api/qdrant/status"],
     refetchInterval: 10000,
   });
 
@@ -427,6 +446,28 @@ export default function Dashboard() {
     },
   });
 
+  const qdrantUploadMutation = useMutation({
+    mutationFn: async () => {
+      const res = await apiRequest("POST", "/api/qdrant/upload-all");
+      return (await res.json()) as {
+        uploaded: number;
+        errors: number;
+        total: number;
+      };
+    },
+    onSuccess: (data) => {
+      toast({
+        title: "Qdrant Upload Complete",
+        description: `${data.uploaded} events vectorized and uploaded${data.errors > 0 ? `, ${data.errors} errors` : ""}`,
+      });
+      queryClient.invalidateQueries({ queryKey: ["/api/stats"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/qdrant/status"] });
+    },
+    onError: (err: Error) => {
+      toast({ title: "Qdrant Error", description: err.message, variant: "destructive" });
+    },
+  });
+
   useEffect(() => {
     const interval = setInterval(() => {
       queryClient.invalidateQueries({ queryKey: ["/api/events"] });
@@ -438,6 +479,7 @@ export default function Dashboard() {
   const events = eventsQuery.data || [];
   const stats = statsQuery.data;
   const r2Status = r2StatusQuery.data;
+  const qdrantStatus = qdrantStatusQuery.data;
   const job = jobQuery.data;
   const isRunning = job?.status === "running" || job?.status === "scraping_details" || job?.status === "running_unofficial" || job?.status === "enriching";
 
@@ -539,6 +581,24 @@ export default function Dashboard() {
                 )}
                 Sync to R2
               </Button>
+              <Button
+                variant="outline"
+                onClick={() => qdrantUploadMutation.mutate()}
+                disabled={
+                  isRunning ||
+                  qdrantUploadMutation.isPending ||
+                  !stats?.totalEvents ||
+                  !qdrantStatus?.configured
+                }
+                data-testid="button-upload-qdrant"
+              >
+                {qdrantUploadMutation.isPending ? (
+                  <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                ) : (
+                  <Database className="w-4 h-4 mr-2" />
+                )}
+                Sync to Qdrant
+              </Button>
             </div>
           </div>
         </div>
@@ -599,6 +659,13 @@ export default function Dashboard() {
             icon={Cloud}
             accent="bg-chart-2"
             subtitle={r2Status?.lastSync ? `People: ${r2Status.lastSync.people.uploaded} | Companies: ${r2Status.lastSync.companies.uploaded}` : undefined}
+          />
+          <StatCard
+            label="Vectorized in Qdrant"
+            value={stats?.qdrantUploadedEvents || 0}
+            icon={Database}
+            accent="bg-chart-4"
+            subtitle={qdrantStatus?.configured ? (qdrantStatus.collectionInfo ? `Collection: ${qdrantStatus.collectionInfo.points_count ?? 0} points` : "Collection not created") : (!qdrantStatus?.urlConfigured ? "QDRANT_URL missing" : !qdrantStatus?.hasApiKey ? "QDRANT_API_KEY missing" : "OPENAI_API_KEY missing")}
           />
           <StatCard
             label="Presenters"

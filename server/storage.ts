@@ -34,6 +34,7 @@ export interface IStorage {
   getEventStats(): Promise<{
     totalEvents: number;
     uploadedEvents: number;
+    qdrantUploadedEvents: number;
     uniqueTracks: number;
     uniqueTypes: number;
     uniquePresenters: number;
@@ -47,6 +48,9 @@ export interface IStorage {
   getAllEventTypes(): Promise<{ eventType: string; eventCount: number }[]>;
   markEventUploaded(id: string, r2Key: string): Promise<void>;
   getUnuploadedEvents(): Promise<SxswEvent[]>;
+  markEventQdrantUploaded(id: string, pointId: string): Promise<void>;
+  getQdrantUnuploadedEvents(): Promise<SxswEvent[]>;
+  getQdrantUploadedCount(): Promise<number>;
   getEventsByVenue(venueBuilding: string): Promise<SxswEvent[]>;
   getAllEventIds(): Promise<string[]>;
 
@@ -172,6 +176,11 @@ export class DatabaseStorage implements IStorage {
       .from(sxswEvents)
       .where(eq(sxswEvents.r2Uploaded, true));
 
+    const qdrantUploadedResult = await db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(sxswEvents)
+      .where(eq(sxswEvents.qdrantUploaded, true));
+
     const tracksResult = await db.execute(
       sql`SELECT count(DISTINCT unnest) as count FROM (SELECT unnest(tracks) FROM sxsw_events WHERE tracks IS NOT NULL) t`,
     );
@@ -206,6 +215,7 @@ export class DatabaseStorage implements IStorage {
     return {
       totalEvents: totalResult[0]?.count || 0,
       uploadedEvents: uploadedResult[0]?.count || 0,
+      qdrantUploadedEvents: qdrantUploadedResult[0]?.count || 0,
       uniqueTracks: Number((tracksResult as any).rows?.[0]?.count || 0),
       uniqueTypes: Number((typesResult as any).rows?.[0]?.count || 0),
       uniquePresenters: Number((presentersResult as any).rows?.[0]?.count || 0),
@@ -278,6 +288,28 @@ export class DatabaseStorage implements IStorage {
       .select()
       .from(sxswEvents)
       .where(eq(sxswEvents.r2Uploaded, false));
+  }
+
+  async markEventQdrantUploaded(id: string, pointId: string): Promise<void> {
+    await db
+      .update(sxswEvents)
+      .set({ qdrantUploaded: true, qdrantPointId: pointId })
+      .where(eq(sxswEvents.id, id));
+  }
+
+  async getQdrantUnuploadedEvents(): Promise<SxswEvent[]> {
+    return db
+      .select()
+      .from(sxswEvents)
+      .where(eq(sxswEvents.qdrantUploaded, false));
+  }
+
+  async getQdrantUploadedCount(): Promise<number> {
+    const [result] = await db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(sxswEvents)
+      .where(eq(sxswEvents.qdrantUploaded, true));
+    return result?.count || 0;
   }
 
   async getEventsByVenue(venueBuilding: string): Promise<SxswEvent[]> {
