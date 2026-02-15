@@ -316,7 +316,8 @@ let qdrantSyncProgress: {
   uploaded: number;
   errors: number;
   total: number;
-  status: "running" | "completed" | "cancelled" | "idle";
+  status: "running" | "completed" | "cancelled" | "idle" | "error";
+  errorMessage?: string;
 } = { uploaded: 0, errors: 0, total: 0, status: "idle" };
 
 export function isQdrantSyncRunning(): boolean {
@@ -388,7 +389,7 @@ export async function uploadAllEventsToQdrant(): Promise<{
     return { uploaded, errors, total };
   } catch (err: any) {
     log(`Qdrant sync failed: ${err.message}`, "qdrant");
-    qdrantSyncProgress = { uploaded, errors, total, status: "cancelled" };
+    qdrantSyncProgress = { uploaded, errors, total, status: "error", errorMessage: err.message };
     throw err;
   } finally {
     qdrantSyncRunning = false;

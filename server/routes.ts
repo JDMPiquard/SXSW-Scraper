@@ -653,7 +653,7 @@ export async function registerRoutes(
         return res.status(409).json({ message: "Qdrant sync is already running." });
       }
       uploadAllToQdrant().catch((err) => {
-        console.error("Qdrant background sync error:", err);
+        console.error("Qdrant background sync error:", err.message);
       });
       res.json({ message: "Qdrant sync started in background.", running: true });
     } catch (err: any) {

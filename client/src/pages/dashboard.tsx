@@ -570,6 +570,12 @@ export default function Dashboard() {
           title: "Qdrant Sync Cancelled",
           description: `${p.uploaded} events synced before cancellation`,
         });
+      } else if (p && (p as any).status === "error") {
+        toast({
+          title: "Qdrant Sync Failed",
+          description: (p as any).errorMessage || "An error occurred during sync",
+          variant: "destructive",
+        });
       }
     }
     prevQdrantRunning.current = isQdrantSyncing;
