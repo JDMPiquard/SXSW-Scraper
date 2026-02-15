@@ -8,7 +8,6 @@ import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { Checkbox } from "@/components/ui/checkbox";
-import { ScrollArea } from "@/components/ui/scroll-area";
 import {
   Search,
   Calendar,
@@ -153,25 +152,23 @@ function MultiSelectFilter({
       <PopoverContent className="w-60 p-0" align="start">
         <Command>
           <CommandInput placeholder={searchPlaceholder || `Search ${label.toLowerCase()}...`} />
-          <CommandList>
+          <CommandList className="max-h-56 overflow-y-auto">
             <CommandEmpty>No results.</CommandEmpty>
             <CommandGroup>
-              <ScrollArea className="max-h-56">
-                {options.map((option) => {
-                  const isSelected = selected.includes(option);
-                  return (
-                    <CommandItem
-                      key={option}
-                      value={option}
-                      onSelect={() => onToggle(option)}
-                      data-testid={`filter-option-${option.substring(0, 20).replace(/\s/g, "-")}`}
-                    >
-                      <Checkbox checked={isSelected} className="mr-2 pointer-events-none" />
-                      <span className="truncate text-sm">{option}</span>
-                    </CommandItem>
-                  );
-                })}
-              </ScrollArea>
+              {options.map((option) => {
+                const isSelected = selected.includes(option);
+                return (
+                  <CommandItem
+                    key={option}
+                    value={option}
+                    onSelect={() => onToggle(option)}
+                    data-testid={`filter-option-${option.substring(0, 20).replace(/\s/g, "-")}`}
+                  >
+                    <Checkbox checked={isSelected} className="mr-2 pointer-events-none" />
+                    <span className="truncate text-sm">{option}</span>
+                  </CommandItem>
+                );
+              })}
             </CommandGroup>
           </CommandList>
         </Command>
