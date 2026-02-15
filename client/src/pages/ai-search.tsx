@@ -360,8 +360,22 @@ export default function AiSearchPage() {
 
   const r2Mutation = useMutation({
     mutationFn: async ({ query }: { query: string }) => {
-      const res = await apiRequest("POST", "/api/ai-search", { query, maxResults: 30 });
-      return (await res.json()) as R2SearchResponse;
+      const res = await fetch("/api/ai-search", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ query, maxResults: 30 }),
+      });
+      const text = await res.text();
+      let json: any;
+      try {
+        json = JSON.parse(text);
+      } catch {
+        throw new Error(res.status >= 500 ? `Cloudflare returned ${res.status} — service may be temporarily unavailable` : `Unexpected response (${res.status})`);
+      }
+      if (!res.ok) {
+        throw new Error(json?.message || `R2 search failed (${res.status})`);
+      }
+      return json as R2SearchResponse;
     },
   });
 
