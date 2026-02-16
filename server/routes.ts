@@ -115,6 +115,17 @@ export async function registerRoutes(
   app.get("/api/scrape/status", async (_req, res) => {
     try {
       const job = await storage.getLatestScrapeJob();
+      if (job && job.status === "enriching") {
+        const { isEnrichmentRunning } = await import("./auto-enrich");
+        if (!isEnrichmentRunning()) {
+          await storage.updateScrapeJob(job.id, {
+            status: "completed",
+            completedAt: new Date(),
+          });
+          job.status = "completed";
+          job.completedAt = new Date();
+        }
+      }
       res.json(job);
     } catch (err: any) {
       res.status(500).json({ message: err.message });
