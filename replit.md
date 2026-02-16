@@ -136,6 +136,9 @@ All mobile endpoints are under `/api/mobile/` and return paginated, filterable J
 - `POST /api/mobile/llm` - Route LLM requests via Anthropic
   - Body: `{ query: string, model?: string }` (defaults to `claude-sonnet-4-5`)
   - Returns: `{ success, model, response, usage: { inputTokens, outputTokens }, stopReason }`
+  - Supports multi-turn conversations: pass `messages` array (role/content pairs) instead of `query`
+  - Response includes full `messages` array with the new assistant reply appended — pass it back as `messages` in the next request
+  - Optional `system` string for system prompt, `max_tokens` integer (default 4096)
 - `GET /api/mobile/filters` - Get available filter options (tracks, eventTypes, sources)
 - Implementation file: `server/mobile-routes.ts`
 - Storage methods for pagination/filtering: `searchEvents()`, `searchPresenters()`, `getPresenterByName()` in `server/storage.ts`

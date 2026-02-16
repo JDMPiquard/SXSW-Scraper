@@ -543,19 +543,37 @@ export function registerMobileRoutes(app: Express): void {
 
   app.post("/api/mobile/llm", async (req, res) => {
     try {
-      const { query, model } = req.body;
-      if (!query || typeof query !== "string") {
-        return res.status(400).json({ message: "query is required" });
+      const { query, messages: inputMessages, model, system, max_tokens } = req.body;
+
+      let conversationMessages: Array<{ role: "user" | "assistant"; content: string }>;
+
+      if (Array.isArray(inputMessages) && inputMessages.length > 0) {
+        conversationMessages = inputMessages
+          .filter((m: any) => m && typeof m.content === "string" && (m.role === "user" || m.role === "assistant"))
+          .map((m: any) => ({ role: m.role, content: m.content }));
+        if (conversationMessages.length === 0) {
+          return res.status(400).json({ message: "messages array must contain at least one valid message with role ('user' or 'assistant') and content" });
+        }
+      } else if (query && typeof query === "string") {
+        conversationMessages = [{ role: "user", content: query }];
+      } else {
+        return res.status(400).json({ message: "Either 'query' (string) or 'messages' (array) is required" });
       }
 
       const selectedModel = (typeof model === "string" && model.trim()) ? model.trim() : "claude-sonnet-4-5";
+      const maxTokens = (typeof max_tokens === "number" && max_tokens > 0) ? max_tokens : 4096;
 
       const client = getLLMClient();
-      const message = await client.messages.create({
+      const createParams: any = {
         model: selectedModel,
-        max_tokens: 4096,
-        messages: [{ role: "user", content: query }],
-      });
+        max_tokens: maxTokens,
+        messages: conversationMessages,
+      };
+      if (system && typeof system === "string") {
+        createParams.system = system;
+      }
+
+      const message = await client.messages.create(createParams);
 
       const textContent = message.content
         .filter((block: any) => block.type === "text")
@@ -566,6 +584,10 @@ export function registerMobileRoutes(app: Express): void {
         success: true,
         model: selectedModel,
         response: textContent,
+        messages: [
+          ...conversationMessages,
+          { role: "assistant", content: textContent },
+        ],
         usage: {
           inputTokens: message.usage?.input_tokens,
           outputTokens: message.usage?.output_tokens,

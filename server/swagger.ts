@@ -376,15 +376,27 @@ const swaggerDocument = {
             "application/json": {
               schema: { $ref: "#/components/schemas/LLMRequest" },
               examples: {
-                defaultModel: {
-                  summary: "Default model (Sonnet 4.5)",
+                singleTurn: {
+                  summary: "Simple single-turn query",
                   value: { query: "What are the top AI trends at SXSW 2026?" },
                 },
-                customModel: {
-                  summary: "Custom model",
+                multiTurn: {
+                  summary: "Multi-turn conversation",
                   value: {
-                    query: "Summarize this event for me",
-                    model: "claude-sonnet-4-5",
+                    messages: [
+                      { role: "user", content: "What is SXSW?" },
+                      { role: "assistant", content: "SXSW (South by Southwest) is an annual conference and festival held in Austin, Texas." },
+                      { role: "user", content: "When does it take place in 2026?" },
+                    ],
+                  },
+                },
+                withSystem: {
+                  summary: "With system prompt",
+                  value: {
+                    system: "You are a helpful SXSW concierge. Keep answers brief and relevant to SXSW 2026.",
+                    messages: [
+                      { role: "user", content: "Recommend some AI panels for me" },
+                    ],
                   },
                 },
               },
@@ -741,15 +753,36 @@ const swaggerDocument = {
           },
         },
       },
+      LLMMessage: {
+        type: "object",
+        required: ["role", "content"],
+        properties: {
+          role: { type: "string", enum: ["user", "assistant"], description: "Message role" },
+          content: { type: "string", description: "Message text content" },
+        },
+      },
       LLMRequest: {
         type: "object",
-        required: ["query"],
         properties: {
-          query: { type: "string", description: "The prompt/query to send to the LLM" },
+          query: { type: "string", description: "Simple single-turn prompt (use this OR messages, not both)" },
+          messages: {
+            type: "array",
+            items: { $ref: "#/components/schemas/LLMMessage" },
+            description: "Multi-turn conversation history following Anthropic/OpenAI conventions. Each message has a role ('user' or 'assistant') and content. Send the full conversation history each request to maintain context.",
+          },
           model: {
             type: "string",
             default: "claude-sonnet-4-5",
             description: "Anthropic model identifier. Defaults to claude-sonnet-4-5.",
+          },
+          system: {
+            type: "string",
+            description: "Optional system prompt to set the assistant's behavior/persona.",
+          },
+          max_tokens: {
+            type: "integer",
+            default: 4096,
+            description: "Maximum tokens in the response. Defaults to 4096.",
           },
         },
       },
@@ -758,7 +791,12 @@ const swaggerDocument = {
         properties: {
           success: { type: "boolean" },
           model: { type: "string", description: "The model that was used" },
-          response: { type: "string", description: "The LLM text response" },
+          response: { type: "string", description: "The assistant's latest text response" },
+          messages: {
+            type: "array",
+            items: { $ref: "#/components/schemas/LLMMessage" },
+            description: "The full conversation history including the new assistant response. Pass this back as 'messages' in the next request to continue the conversation.",
+          },
           usage: {
             type: "object",
             properties: {
