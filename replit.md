@@ -86,7 +86,8 @@ Alternative/complementary search backend using Qdrant for vectorized semantic se
 - **Embedding model**: OpenAI `text-embedding-3-small` (1536 dimensions)
 - **Collection**: `sxsw-events-2026` with cosine distance metric
 - **Rich text vectorization**: Configured via `server/event-document-config.ts` — combines event title, description, speaker names/bios, company names, speaker enrichment summaries, and company enrichment summaries into a single text for embedding
-- **Filterable payload fields**: Configured via `server/event-document-config.ts` — indexed in Qdrant for filtering (tracks, event_type, tags, date, venue, venue_building, source, speaker_names, company_names, searchable_text)
+- **Filterable payload fields**: Configured via `server/event-document-config.ts` — indexed in Qdrant for filtering (tracks, event_type, tags, date, date_int, start_time_minutes, end_time_minutes, venue, venue_building, source, speaker_names, company_names, searchable_text)
+- **Date/time range filtering**: `date_int` (integer YYYYMMDD), `start_time_minutes` and `end_time_minutes` (integer minutes-since-midnight) enable range queries via `startDate`, `endDate`, `startTime`, `endTime` parameters
 - **Deterministic point IDs**: Generated from event IDs via UUID v5 for idempotent uploads
 - **Hybrid search**: Combines vector similarity with Qdrant payload filters
 - **BGE Reranking**: Optional reranking via Cloudflare Workers AI `@cf/baai/bge-reranker-base` model. Prefetches 3x candidates, reranks, returns top N. Toggle via `rerank` parameter (default: true).

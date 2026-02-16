@@ -602,20 +602,20 @@ const swaggerDocument = {
           startDate: {
             type: "string",
             format: "date",
-            description: "Filter events on or after this date (YYYY-MM-DD, R2 backend only)",
+            description: "Filter events on or after this date (YYYY-MM-DD). Works with both Qdrant and R2 backends.",
           },
           endDate: {
             type: "string",
             format: "date",
-            description: "Filter events on or before this date (YYYY-MM-DD, R2 backend only)",
+            description: "Filter events on or before this date (YYYY-MM-DD). Works with both Qdrant and R2 backends.",
           },
           startTime: {
             type: "string",
-            description: "Filter events starting at or after this time (e.g. '9:00 AM', R2 backend only)",
+            description: "Filter events starting at or after this time (e.g. '9:00 AM'). Works with both Qdrant and R2 backends.",
           },
           endTime: {
             type: "string",
-            description: "Filter events starting at or before this time (e.g. '5:00 PM', R2 backend only)",
+            description: "Filter events starting at or before this time (e.g. '5:00 PM'). Works with both Qdrant and R2 backends.",
           },
         },
       },

@@ -229,6 +229,10 @@ export function registerMobileRoutes(app: Express): void {
           query,
           limit: prefetchLimit,
           ...qdrantFilters,
+          startDate: startDate || undefined,
+          endDate: endDate || undefined,
+          startTime: startTime || undefined,
+          endTime: endTime || undefined,
         });
 
         let reranked = false;

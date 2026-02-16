@@ -8,6 +8,30 @@ const COLLECTION_NAME = "sxsw-events-2026";
 const VECTOR_SIZE = 1536;
 const EMBEDDING_MODEL = "text-embedding-3-small";
 
+function parseDateToInt(dateStr: string): number {
+  if (!dateStr) return -1;
+  let d: Date;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+    const [y, m, day] = dateStr.split("-").map(Number);
+    return y * 10000 + m * 100 + day;
+  }
+  d = new Date(dateStr);
+  if (isNaN(d.getTime())) return -1;
+  return d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate();
+}
+
+function parseTimeToMinutes(timeStr: string): number {
+  if (!timeStr) return -1;
+  const match = timeStr.match(/^(\d{1,2}):(\d{2})\s*(AM|PM)$/i);
+  if (!match) return -1;
+  let hours = parseInt(match[1], 10);
+  const minutes = parseInt(match[2], 10);
+  const period = match[3].toUpperCase();
+  if (period === "PM" && hours !== 12) hours += 12;
+  if (period === "AM" && hours === 12) hours = 0;
+  return hours * 60 + minutes;
+}
+
 let qdrantClient: QdrantClient | null = null;
 
 function getQdrantApiKey(): string | undefined {
@@ -182,8 +206,11 @@ function buildQdrantPayload(
     title: event.title,
     description: event.description || "",
     date: event.date || "",
+    date_int: parseDateToInt(event.date || ""),
     start_time: event.startTime || "",
+    start_time_minutes: parseTimeToMinutes(event.startTime || ""),
     end_time: event.endTime || "",
+    end_time_minutes: parseTimeToMinutes(event.endTime || ""),
     venue: event.venue || "",
     venue_building: event.venueBuilding || "",
     venue_address: event.venueAddress || "",
@@ -418,6 +445,10 @@ export async function searchQdrant(params: {
   source?: string;
   speakerNames?: string[];
   companyNames?: string[];
+  startDate?: string;
+  endDate?: string;
+  startTime?: string;
+  endTime?: string;
 }): Promise<any[]> {
   const client = getQdrantClient();
 
@@ -486,6 +517,46 @@ export async function searchQdrant(params: {
       key: "company_names",
       match: { any: params.companyNames },
     });
+  }
+
+  if (params.startDate) {
+    const dateInt = parseDateToInt(params.startDate);
+    if (dateInt >= 0) {
+      mustFilters.push({
+        key: "date_int",
+        range: { gte: dateInt },
+      });
+    }
+  }
+
+  if (params.endDate) {
+    const dateInt = parseDateToInt(params.endDate);
+    if (dateInt >= 0) {
+      mustFilters.push({
+        key: "date_int",
+        range: { lte: dateInt },
+      });
+    }
+  }
+
+  if (params.startTime) {
+    const minutes = parseTimeToMinutes(params.startTime);
+    if (minutes >= 0) {
+      mustFilters.push({
+        key: "start_time_minutes",
+        range: { gte: minutes },
+      });
+    }
+  }
+
+  if (params.endTime) {
+    const minutes = parseTimeToMinutes(params.endTime);
+    if (minutes >= 0) {
+      mustFilters.push({
+        key: "start_time_minutes",
+        range: { lte: minutes },
+      });
+    }
   }
 
   const filter =
