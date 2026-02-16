@@ -272,15 +272,40 @@ const swaggerDocument = {
         tags: ["AI Search"],
         summary: "AI-powered natural language search",
         description:
-          "Performs a natural language search across all SXSW events, people, and companies using Cloudflare AutoRAG. Returns an AI-generated summary plus fully enriched result objects with relevance scores. Event results include speaker enrichment data (same format as GET /events). Person results include speaker profile, events, and enrichment. Company results include speakers, events, and enrichment. Optionally filter by date/time range.",
+          "Performs a natural language search across SXSW events using either Qdrant semantic vector search (default) or Cloudflare AutoRAG (R2). Qdrant backend supports payload filters for tracks, event type, tags, date, venue, source, speaker names, and company names. Qdrant results are optionally reranked using Cloudflare BGE reranker for improved relevance. R2 backend returns events, people, and companies from Cloudflare AutoRAG with optional date/time filtering.",
         requestBody: {
           required: true,
           content: {
             "application/json": {
               schema: { $ref: "#/components/schemas/AISearchRequest" },
-              example: {
-                query: "AI and machine learning sessions",
-                maxResults: 10,
+              examples: {
+                qdrantSearch: {
+                  summary: "Qdrant search with filters",
+                  value: {
+                    query: "AI and machine learning sessions",
+                    maxResults: 10,
+                    backend: "qdrant",
+                    rerank: true,
+                    filters: {
+                      tracks: ["Tech & AI"],
+                      source: "SXSW",
+                    },
+                  },
+                },
+                r2Search: {
+                  summary: "R2/AutoRAG search",
+                  value: {
+                    query: "music showcases downtown",
+                    maxResults: 15,
+                    backend: "r2",
+                  },
+                },
+                defaultSearch: {
+                  summary: "Default search (uses Qdrant)",
+                  value: {
+                    query: "startup pitch competitions",
+                  },
+                },
               },
             },
           },
@@ -295,10 +320,36 @@ const swaggerDocument = {
             },
           },
           "400": {
-            description: "Missing or invalid query / Cloudflare not configured",
+            description: "Missing or invalid query / backend not configured",
             content: {
               "application/json": {
                 schema: { $ref: "#/components/schemas/Error" },
+              },
+            },
+          },
+          "500": {
+            description: "Server error",
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/Error" },
+              },
+            },
+          },
+        },
+      },
+    },
+    "/ai-search/filters": {
+      get: {
+        tags: ["AI Search"],
+        summary: "Get available AI search filter fields and values",
+        description:
+          "Returns the list of filterable fields supported by the Qdrant backend, along with their available values where applicable. Use this to build filter UIs or understand what can be passed in the `filters` object of POST /ai-search. Also lists available search backends.",
+        responses: {
+          "200": {
+            description: "Available filter fields and backends",
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/AISearchFilterOptions" },
               },
             },
           },
@@ -491,26 +542,80 @@ const swaggerDocument = {
           query: { type: "string", description: "Natural language search query" },
           maxResults: {
             type: "integer",
-            default: 15,
+            default: 20,
             description: "Maximum number of results to return",
+          },
+          backend: {
+            type: "string",
+            enum: ["qdrant", "r2"],
+            default: "qdrant",
+            description: "Search backend to use. 'qdrant' (default) uses semantic vector search with optional filters and reranking. 'r2' uses Cloudflare AutoRAG document search.",
+          },
+          rerank: {
+            type: "boolean",
+            default: true,
+            description: "Whether to rerank results using Cloudflare BGE reranker (Qdrant backend only). Enabled by default when available.",
+          },
+          filters: {
+            type: "object",
+            description: "Filter object for Qdrant backend. Each field accepts a string or array of strings. Use GET /ai-search/filters to see available fields and values.",
+            properties: {
+              tracks: {
+                oneOf: [{ type: "string" }, { type: "array", items: { type: "string" } }],
+                description: "Filter by conference track(s)",
+              },
+              event_type: {
+                oneOf: [{ type: "string" }, { type: "array", items: { type: "string" } }],
+                description: "Filter by event type(s)",
+              },
+              tags: {
+                oneOf: [{ type: "string" }, { type: "array", items: { type: "string" } }],
+                description: "Filter by tag(s)",
+              },
+              date: {
+                oneOf: [{ type: "string" }, { type: "array", items: { type: "string" } }],
+                description: "Filter by event date(s) as stored (e.g. 'Mar 12, 2026')",
+              },
+              venue: {
+                oneOf: [{ type: "string" }, { type: "array", items: { type: "string" } }],
+                description: "Filter by venue room name(s)",
+              },
+              venue_building: {
+                oneOf: [{ type: "string" }, { type: "array", items: { type: "string" } }],
+                description: "Filter by venue building name(s)",
+              },
+              source: {
+                type: "string",
+                enum: ["SXSW", "EDU", "UNOFFICIAL"],
+                description: "Filter by event source",
+              },
+              speaker_names: {
+                oneOf: [{ type: "string" }, { type: "array", items: { type: "string" } }],
+                description: "Filter by speaker name(s)",
+              },
+              company_names: {
+                oneOf: [{ type: "string" }, { type: "array", items: { type: "string" } }],
+                description: "Filter by company name(s)",
+              },
+            },
           },
           startDate: {
             type: "string",
             format: "date",
-            description: "Filter events on or after this date (YYYY-MM-DD)",
+            description: "Filter events on or after this date (YYYY-MM-DD, R2 backend only)",
           },
           endDate: {
             type: "string",
             format: "date",
-            description: "Filter events on or before this date (YYYY-MM-DD)",
+            description: "Filter events on or before this date (YYYY-MM-DD, R2 backend only)",
           },
           startTime: {
             type: "string",
-            description: "Filter events starting at or after this time (e.g. '9:00 AM')",
+            description: "Filter events starting at or after this time (e.g. '9:00 AM', R2 backend only)",
           },
           endTime: {
             type: "string",
-            description: "Filter events starting at or before this time (e.g. '5:00 PM')",
+            description: "Filter events starting at or before this time (e.g. '5:00 PM', R2 backend only)",
           },
         },
       },
@@ -520,9 +625,10 @@ const swaggerDocument = {
           type: {
             type: "string",
             enum: ["event", "person", "company"],
-            description: "Result type",
+            description: "Result type. Qdrant backend returns only 'event' type. R2 backend may return 'event', 'person', or 'company'.",
           },
-          score: { type: "number", description: "Relevance score (higher is better)" },
+          score: { type: "number", description: "Relevance score (higher is better). When reranked, this is the reranker score." },
+          originalScore: { type: "number", nullable: true, description: "Original vector similarity score before reranking (only present when reranked)" },
           data: {
             type: "object",
             description:
@@ -534,10 +640,49 @@ const swaggerDocument = {
         type: "object",
         properties: {
           success: { type: "boolean" },
-          response: { type: "string", description: "AI-generated summary of the search results" },
+          backend: { type: "string", enum: ["qdrant", "r2"], description: "Which backend was used" },
+          reranked: { type: "boolean", description: "Whether results were reranked (Qdrant backend only)" },
+          rerankAvailable: { type: "boolean", description: "Whether reranking is available (Qdrant backend only)" },
+          response: { type: "string", description: "AI-generated summary (R2 backend only)" },
           results: {
             type: "array",
             items: { $ref: "#/components/schemas/AISearchResult" },
+          },
+        },
+      },
+      AISearchFilterField: {
+        type: "object",
+        properties: {
+          field: { type: "string", description: "Field name to use in the filters object" },
+          type: { type: "string", enum: ["keyword", "text"], description: "Filter type: 'keyword' for exact match, 'text' for full-text" },
+          description: { type: "string", description: "Human-readable description" },
+          values: {
+            type: "array",
+            items: { type: "string" },
+            description: "Available values for this field (omitted if too many or dynamic)",
+          },
+        },
+      },
+      AISearchBackend: {
+        type: "object",
+        properties: {
+          id: { type: "string", description: "Backend identifier" },
+          description: { type: "string" },
+          supportsFilters: { type: "boolean", description: "Whether this backend supports the filters object" },
+        },
+      },
+      AISearchFilterOptions: {
+        type: "object",
+        properties: {
+          filters: {
+            type: "array",
+            items: { $ref: "#/components/schemas/AISearchFilterField" },
+            description: "Available filter fields for the Qdrant backend",
+          },
+          backends: {
+            type: "array",
+            items: { $ref: "#/components/schemas/AISearchBackend" },
+            description: "Available search backends",
           },
         },
       },

@@ -414,7 +414,10 @@ export async function searchQdrant(params: {
   tags?: string[];
   dates?: string[];
   venues?: string[];
+  venueBuildings?: string[];
   source?: string;
+  speakerNames?: string[];
+  companyNames?: string[];
 }): Promise<any[]> {
   const client = getQdrantClient();
 
@@ -452,8 +455,15 @@ export async function searchQdrant(params: {
 
   if (params.venues && params.venues.length > 0) {
     mustFilters.push({
-      key: "venue_building",
+      key: "venue",
       match: { any: params.venues },
+    });
+  }
+
+  if (params.venueBuildings && params.venueBuildings.length > 0) {
+    mustFilters.push({
+      key: "venue_building",
+      match: { any: params.venueBuildings },
     });
   }
 
@@ -461,6 +471,20 @@ export async function searchQdrant(params: {
     mustFilters.push({
       key: "source",
       match: { value: params.source },
+    });
+  }
+
+  if (params.speakerNames && params.speakerNames.length > 0) {
+    mustFilters.push({
+      key: "speaker_names",
+      match: { any: params.speakerNames },
+    });
+  }
+
+  if (params.companyNames && params.companyNames.length > 0) {
+    mustFilters.push({
+      key: "company_names",
+      match: { any: params.companyNames },
     });
   }
 

@@ -89,8 +89,10 @@ Alternative/complementary search backend using Qdrant for vectorized semantic se
 - **Filterable payload fields**: Configured via `server/event-document-config.ts` — indexed in Qdrant for filtering (tracks, event_type, tags, date, venue, venue_building, source, speaker_names, company_names, searchable_text)
 - **Deterministic point IDs**: Generated from event IDs via UUID v5 for idempotent uploads
 - **Hybrid search**: Combines vector similarity with Qdrant payload filters
+- **BGE Reranking**: Optional reranking via Cloudflare Workers AI `@cf/baai/bge-reranker-base` model. Prefetches 3x candidates, reranks, returns top N. Toggle via `rerank` parameter (default: true).
 - **DB tracking**: `qdrantUploaded` boolean and `qdrantPointId` text fields on sxsw_events table
 - Requires: QDRANT_URL, QDRANT_API_KEY, OPENAI_API_KEY secrets
+- Reranking requires: CLOUDFLARE_WORKERS_AI_TOKEN, R2_ACCOUNT_ID secrets
 
 ### API Endpoints
 - `GET /api/events` - List all scraped events (paginated with search/filter)
@@ -123,9 +125,13 @@ All mobile endpoints are under `/api/mobile/` and return paginated, filterable J
   - Returns: `{ presenters[], total, page, limit, totalPages }`
 - `GET /api/mobile/presenters/:name` - Get presenter details with events and enrichment
   - Returns: `{ speaker, events[], enrichment }`
-- `POST /api/mobile/ai-search` - AI-powered search via Cloudflare AutoRAG
-  - Body: `{ query: string, maxResults?: number, startDate?, endDate?, startTime?, endTime? }`
-  - Returns: `{ success, response, results[] }` with enriched event/person/company results
+- `POST /api/mobile/ai-search` - AI-powered search with dual backend support
+  - Body: `{ query: string, maxResults?: number, backend?: "qdrant"|"r2", rerank?: boolean, filters?: { tracks?, event_type?, tags?, date?, venue?, venue_building?, source?, speaker_names?, company_names? }, startDate?, endDate?, startTime?, endTime? }`
+  - Defaults to Qdrant backend with BGE reranking enabled
+  - Qdrant: Returns `{ success, backend, reranked, rerankAvailable, results[] }` with enriched event results and optional rerank scores
+  - R2: Returns `{ success, backend, response, results[] }` with enriched event/person/company results
+- `GET /api/mobile/ai-search/filters` - Get available filter fields and values for Qdrant backend, plus list of available backends
+  - Returns: `{ filters[{ field, type, description, values? }], backends[{ id, description, supportsFilters }] }`
 - `GET /api/mobile/filters` - Get available filter options (tracks, eventTypes, sources)
 - Implementation file: `server/mobile-routes.ts`
 - Storage methods for pagination/filtering: `searchEvents()`, `searchPresenters()`, `getPresenterByName()` in `server/storage.ts`

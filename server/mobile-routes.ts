@@ -1,6 +1,8 @@
 import type { Express } from "express";
 import type { SxswEvent, SpeakerEnrichment } from "@shared/schema";
 import { storage } from "./storage";
+import { searchQdrant, rerankWithCloudflare, isQdrantConfigured, isRerankConfigured } from "./qdrant";
+import { qdrantFilterableFields } from "./event-document-config";
 
 interface EnrichedSpeaker {
   name: string;
@@ -194,9 +196,79 @@ export function registerMobileRoutes(app: Express): void {
 
   app.post("/api/mobile/ai-search", async (req, res) => {
     try {
-      const { query, maxResults, startDate, endDate, startTime, endTime } = req.body;
+      const { query, maxResults, filters, backend, rerank, startDate, endDate, startTime, endTime } = req.body;
       if (!query || typeof query !== "string") {
         return res.status(400).json({ message: "query is required" });
+      }
+
+      const selectedBackend = backend === "r2" ? "r2" : "qdrant";
+
+      if (selectedBackend === "qdrant") {
+        if (!isQdrantConfigured()) {
+          return res.status(400).json({ message: "Qdrant is not configured." });
+        }
+
+        const toArray = (v: any) => (v ? (Array.isArray(v) ? v : [v]) : undefined);
+        const qdrantFilters = filters ? {
+          tracks: toArray(filters.tracks),
+          eventTypes: toArray(filters.event_type),
+          tags: toArray(filters.tags),
+          dates: toArray(filters.date),
+          venues: toArray(filters.venue),
+          venueBuildings: toArray(filters.venue_building),
+          source: filters.source ? (typeof filters.source === "string" ? filters.source : filters.source[0]) : undefined,
+          speakerNames: toArray(filters.speaker_names),
+          companyNames: toArray(filters.company_names),
+        } : {};
+
+        const shouldRerank = rerank !== false && isRerankConfigured();
+        const desiredLimit = maxResults || 20;
+        const prefetchLimit = shouldRerank ? Math.max(desiredLimit * 3, 100) : desiredLimit;
+
+        let results = await searchQdrant({
+          query,
+          limit: prefetchLimit,
+          ...qdrantFilters,
+        });
+
+        let reranked = false;
+        if (shouldRerank && results.length > 0) {
+          try {
+            results = await rerankWithCloudflare(query, results);
+            results = results.slice(0, desiredLimit);
+            reranked = true;
+          } catch (rerankErr: any) {
+            console.error("Mobile AI search rerank failed:", rerankErr.message);
+            results = results.slice(0, desiredLimit);
+          }
+        } else {
+          results = results.slice(0, desiredLimit);
+        }
+
+        const enrichedResults: any[] = [];
+        for (const result of results) {
+          const eventId = result.payload?.event_id;
+          if (eventId) {
+            const event = await storage.getEventByEventId(eventId);
+            if (event) {
+              const enriched = await enrichEvent(event);
+              enrichedResults.push({
+                type: "event",
+                score: result.score,
+                originalScore: (result as any).originalScore,
+                data: enriched,
+              });
+            }
+          }
+        }
+
+        return res.json({
+          success: true,
+          backend: "qdrant",
+          reranked,
+          rerankAvailable: isRerankConfigured(),
+          results: enrichedResults,
+        });
       }
 
       const accountId = process.env.R2_ACCOUNT_ID;
@@ -360,11 +432,80 @@ export function registerMobileRoutes(app: Express): void {
 
       res.json({
         success: data.success !== false,
+        backend: "r2",
         response: data?.result?.response || data?.response || "",
         results: filteredResults,
       });
     } catch (err: any) {
       console.error("Mobile AI Search error:", err);
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  app.get("/api/mobile/ai-search/filters", async (_req, res) => {
+    try {
+      const [tracks, eventTypes, venues, dates] = await Promise.all([
+        storage.getAllTracks(),
+        storage.getAllEventTypes(),
+        storage.getAllVenues(),
+        storage.getAllDates(),
+      ]);
+
+      const filterFields = qdrantFilterableFields
+        .filter(f => f.field !== "searchable_text")
+        .map(f => {
+          let values: string[] = [];
+          let description = "";
+          switch (f.field) {
+            case "tracks":
+              values = tracks.map(t => t.track);
+              description = "Conference tracks (e.g. 'Tech & AI', 'Music')";
+              break;
+            case "event_type":
+              values = eventTypes.map(t => t.eventType);
+              description = "Event format (e.g. 'Panel', 'Session', 'Meetup')";
+              break;
+            case "tags":
+              description = "Event tags (many possible values, use /api/mobile/events to discover)";
+              break;
+            case "date":
+              values = dates.map(d => d.date);
+              description = "Event date strings as stored (e.g. 'Mar 12, 2026')";
+              break;
+            case "venue":
+              values = venues.filter(v => v.venue).map(v => v.venue);
+              description = "Venue room name";
+              break;
+            case "venue_building":
+              description = "Venue building name (e.g. 'Austin Convention Center')";
+              break;
+            case "source":
+              values = ["SXSW", "EDU", "UNOFFICIAL"];
+              description = "Event source";
+              break;
+            case "speaker_names":
+              description = "Speaker names (use /api/mobile/presenters to discover)";
+              break;
+            case "company_names":
+              description = "Company names (use /api/mobile/presenters to discover)";
+              break;
+          }
+          return {
+            field: f.field,
+            type: f.schema,
+            description,
+            ...(values.length > 0 ? { values } : {}),
+          };
+        });
+
+      res.json({
+        filters: filterFields,
+        backends: [
+          { id: "qdrant", description: "Semantic vector search with optional BGE reranking (default)", supportsFilters: true },
+          { id: "r2", description: "Cloudflare AutoRAG document search", supportsFilters: false },
+        ],
+      });
+    } catch (err: any) {
       res.status(500).json({ message: err.message });
     }
   });

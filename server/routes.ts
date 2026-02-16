@@ -729,7 +729,7 @@ export async function registerRoutes(
         eventTypes,
         tags,
         dates,
-        venues,
+        venueBuildings: venues,
         source,
       });
 
