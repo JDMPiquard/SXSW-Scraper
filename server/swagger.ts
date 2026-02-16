@@ -364,6 +364,61 @@ const swaggerDocument = {
         },
       },
     },
+    "/llm": {
+      post: {
+        tags: ["LLM"],
+        summary: "Route LLM requests via Anthropic",
+        description:
+          "Sends a natural language query to an Anthropic LLM model and returns the response. Defaults to Claude Sonnet 4.5.",
+        requestBody: {
+          required: true,
+          content: {
+            "application/json": {
+              schema: { $ref: "#/components/schemas/LLMRequest" },
+              examples: {
+                defaultModel: {
+                  summary: "Default model (Sonnet 4.5)",
+                  value: { query: "What are the top AI trends at SXSW 2026?" },
+                },
+                customModel: {
+                  summary: "Custom model",
+                  value: {
+                    query: "Summarize this event for me",
+                    model: "claude-sonnet-4-5",
+                  },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          "200": {
+            description: "LLM response",
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/LLMResponse" },
+              },
+            },
+          },
+          "400": {
+            description: "Missing query",
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/Error" },
+              },
+            },
+          },
+          "500": {
+            description: "LLM error",
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/Error" },
+              },
+            },
+          },
+        },
+      },
+    },
     "/filters": {
       get: {
         tags: ["Filters"],
@@ -684,6 +739,34 @@ const swaggerDocument = {
             items: { $ref: "#/components/schemas/AISearchBackend" },
             description: "Available search backends",
           },
+        },
+      },
+      LLMRequest: {
+        type: "object",
+        required: ["query"],
+        properties: {
+          query: { type: "string", description: "The prompt/query to send to the LLM" },
+          model: {
+            type: "string",
+            default: "claude-sonnet-4-5",
+            description: "Anthropic model identifier. Defaults to claude-sonnet-4-5.",
+          },
+        },
+      },
+      LLMResponse: {
+        type: "object",
+        properties: {
+          success: { type: "boolean" },
+          model: { type: "string", description: "The model that was used" },
+          response: { type: "string", description: "The LLM text response" },
+          usage: {
+            type: "object",
+            properties: {
+              inputTokens: { type: "integer", description: "Tokens consumed by the prompt" },
+              outputTokens: { type: "integer", description: "Tokens generated in the response" },
+            },
+          },
+          stopReason: { type: "string", description: "Why the model stopped generating (e.g. 'end_turn', 'max_tokens')" },
         },
       },
       TrackCount: {

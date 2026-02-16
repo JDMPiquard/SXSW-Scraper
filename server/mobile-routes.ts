@@ -1,8 +1,19 @@
 import type { Express } from "express";
 import type { SxswEvent, SpeakerEnrichment } from "@shared/schema";
+import Anthropic from "@anthropic-ai/sdk";
 import { storage } from "./storage";
 import { searchQdrant, rerankWithCloudflare, isQdrantConfigured, isRerankConfigured } from "./qdrant";
 import { qdrantFilterableFields } from "./event-document-config";
+
+let _llmClient: Anthropic | null = null;
+function getLLMClient(): Anthropic {
+  if (_llmClient) return _llmClient;
+  _llmClient = new Anthropic({
+    apiKey: process.env.AI_INTEGRATIONS_ANTHROPIC_API_KEY,
+    baseURL: process.env.AI_INTEGRATIONS_ANTHROPIC_BASE_URL,
+  });
+  return _llmClient;
+}
 
 interface EnrichedSpeaker {
   name: string;
@@ -526,6 +537,43 @@ export function registerMobileRoutes(app: Express): void {
         sources: ["SXSW", "EDU", "UNOFFICIAL"],
       });
     } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  app.post("/api/mobile/llm", async (req, res) => {
+    try {
+      const { query, model } = req.body;
+      if (!query || typeof query !== "string") {
+        return res.status(400).json({ message: "query is required" });
+      }
+
+      const selectedModel = (typeof model === "string" && model.trim()) ? model.trim() : "claude-sonnet-4-5";
+
+      const client = getLLMClient();
+      const message = await client.messages.create({
+        model: selectedModel,
+        max_tokens: 4096,
+        messages: [{ role: "user", content: query }],
+      });
+
+      const textContent = message.content
+        .filter((block: any) => block.type === "text")
+        .map((block: any) => block.text)
+        .join("");
+
+      res.json({
+        success: true,
+        model: selectedModel,
+        response: textContent,
+        usage: {
+          inputTokens: message.usage?.input_tokens,
+          outputTokens: message.usage?.output_tokens,
+        },
+        stopReason: message.stop_reason,
+      });
+    } catch (err: any) {
+      console.error("Mobile LLM error:", err.message);
       res.status(500).json({ message: err.message });
     }
   });

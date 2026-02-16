@@ -133,6 +133,9 @@ All mobile endpoints are under `/api/mobile/` and return paginated, filterable J
   - R2: Returns `{ success, backend, response, results[] }` with enriched event/person/company results
 - `GET /api/mobile/ai-search/filters` - Get available filter fields and values for Qdrant backend, plus list of available backends
   - Returns: `{ filters[{ field, type, description, values? }], backends[{ id, description, supportsFilters }] }`
+- `POST /api/mobile/llm` - Route LLM requests via Anthropic
+  - Body: `{ query: string, model?: string }` (defaults to `claude-sonnet-4-5`)
+  - Returns: `{ success, model, response, usage: { inputTokens, outputTokens }, stopReason }`
 - `GET /api/mobile/filters` - Get available filter options (tracks, eventTypes, sources)
 - Implementation file: `server/mobile-routes.ts`
 - Storage methods for pagination/filtering: `searchEvents()`, `searchPresenters()`, `getPresenterByName()` in `server/storage.ts`
