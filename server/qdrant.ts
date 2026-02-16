@@ -487,10 +487,10 @@ export async function rerankWithCloudflare(
   results: { id: any; score: number; payload: any }[]
 ): Promise<{ id: any; score: number; payload: any; originalScore: number }[]> {
   const accountId = process.env.R2_ACCOUNT_ID;
-  const apiToken = process.env.CLOUDFLARE_AI_SEARCH_API_TOKEN;
+  const apiToken = process.env.CLOUDFLARE_WORKERS_AI_TOKEN || process.env.CLOUDFLARE_AI_SEARCH_API_TOKEN;
 
   if (!accountId || !apiToken) {
-    throw new Error("Cloudflare credentials not configured for reranking. Set R2_ACCOUNT_ID and CLOUDFLARE_AI_SEARCH_API_TOKEN.");
+    throw new Error("Cloudflare credentials not configured for reranking. Set R2_ACCOUNT_ID and CLOUDFLARE_WORKERS_AI_TOKEN.");
   }
 
   if (results.length === 0) return [];
@@ -517,13 +517,16 @@ export async function rerankWithCloudflare(
   }
 
   const data = (await response.json()) as any;
-  const scores: { index: number; score: number }[] = data?.result?.data || data?.result || [];
+  const rawScores = data?.result?.response || data?.result?.data || data?.result || [];
+  const scores: { id: number; score: number }[] = Array.isArray(rawScores) ? rawScores : [];
 
-  const reranked = scores.map((s) => ({
-    ...results[s.index],
-    originalScore: results[s.index].score,
-    score: s.score,
-  }));
+  const reranked = scores
+    .filter((s) => s.id != null && s.id < results.length)
+    .map((s) => ({
+      ...results[s.id],
+      originalScore: results[s.id].score,
+      score: s.score,
+    }));
 
   reranked.sort((a, b) => b.score - a.score);
 
@@ -531,7 +534,7 @@ export async function rerankWithCloudflare(
 }
 
 export function isRerankConfigured(): boolean {
-  return !!(process.env.R2_ACCOUNT_ID && process.env.CLOUDFLARE_AI_SEARCH_API_TOKEN);
+  return !!(process.env.R2_ACCOUNT_ID && (process.env.CLOUDFLARE_WORKERS_AI_TOKEN || process.env.CLOUDFLARE_AI_SEARCH_API_TOKEN));
 }
 
 let lastQdrantSyncResult: {
