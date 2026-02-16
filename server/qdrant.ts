@@ -478,10 +478,22 @@ export async function searchQdrant(params: {
   }
 
   if (params.dates && params.dates.length > 0) {
-    mustFilters.push({
-      key: "date",
-      match: { any: params.dates },
-    });
+    const dateInts = params.dates
+      .map((d: string) => parseDateToInt(d))
+      .filter((v: number) => v >= 0);
+    if (dateInts.length === 1) {
+      mustFilters.push({
+        key: "date_int",
+        match: { value: dateInts[0] },
+      });
+    } else if (dateInts.length > 1) {
+      mustFilters.push({
+        should: dateInts.map((v: number) => ({
+          key: "date_int",
+          match: { value: v },
+        })),
+      } as any);
+    }
   }
 
   if (params.venues && params.venues.length > 0) {
