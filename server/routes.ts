@@ -416,18 +416,32 @@ export async function registerRoutes(
 
       const searchUrl = `https://api.cloudflare.com/client/v4/accounts/${accountId}/autorag/rags/${autoragName}/search`;
 
-      const cfResponse = await fetch(searchUrl, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${apiToken}`,
-        },
-        body: JSON.stringify({
-          query,
-          rewrite_query: true,
-          max_num_results: maxResults || 15,
-        }),
-      });
+      const cfController = new AbortController();
+      const cfTimeout = setTimeout(() => cfController.abort(), 30000);
+
+      let cfResponse: Response;
+      try {
+        cfResponse = await fetch(searchUrl, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${apiToken}`,
+          },
+          body: JSON.stringify({
+            query,
+            rewrite_query: true,
+            max_num_results: maxResults || 15,
+          }),
+          signal: cfController.signal,
+        });
+      } catch (err: any) {
+        clearTimeout(cfTimeout);
+        if (err.name === "AbortError") {
+          return res.status(504).json({ message: "Cloudflare AI Search timed out after 30 seconds" });
+        }
+        throw err;
+      }
+      clearTimeout(cfTimeout);
 
       if (!cfResponse.ok) {
         const errorText = await cfResponse.text();
@@ -733,16 +747,25 @@ export async function registerRoutes(
       const desiredLimit = limit || 20;
       const prefetchLimit = shouldRerank ? Math.max(desiredLimit * 3, 100) : desiredLimit;
 
-      let results = await searchQdrant({
-        query,
-        limit: prefetchLimit,
-        tracks,
-        eventTypes,
-        tags,
-        dates,
-        venueBuildings: venues,
-        source,
-      });
+      let results: any[];
+      try {
+        results = await searchQdrant({
+          query,
+          limit: prefetchLimit,
+          tracks,
+          eventTypes,
+          tags,
+          dates,
+          venueBuildings: venues,
+          source,
+        });
+      } catch (searchErr: any) {
+        console.error("Qdrant search failed:", searchErr.message);
+        return res.status(502).json({
+          success: false,
+          message: `Search failed: ${searchErr.message}`,
+        });
+      }
 
       let reranked = false;
       if (shouldRerank && results.length > 0) {
