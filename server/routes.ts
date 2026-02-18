@@ -2,6 +2,7 @@ import type { Express } from "express";
 import { createServer, type Server } from "http";
 import { storage } from "./storage";
 import type { SxswEvent, SpeakerInfo } from "@shared/schema";
+import { insertUserProfileSchema } from "@shared/schema";
 import { startScraping, isScrapingActive } from "./scraper";
 import { startUnofficialScraping, isUnofficialScrapingActive, cancelUnofficialScraping } from "./unofficial-scraper";
 import { uploadAllToR2, uploadAllToR2Background, uploadAllEventsToR2, uploadAllPeopleToR2, uploadAllCompaniesToR2, isR2Configured, getLastSyncResult, isR2SyncRunning, getR2SyncProgress, cancelR2Sync } from "./r2";
@@ -810,6 +811,137 @@ export async function registerRoutes(
       });
     } catch (err: any) {
       console.error("Qdrant search error:", err);
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  app.post("/api/user-profiles", async (req, res) => {
+    try {
+      const parsed = insertUserProfileSchema.safeParse({
+        ...req.body,
+        email: req.body.email?.toLowerCase(),
+      });
+      if (!parsed.success) {
+        return res.status(400).json({ message: "Invalid profile data", errors: parsed.error.flatten() });
+      }
+      const existing = await storage.getUserProfileByEmail(parsed.data.email);
+      if (existing) {
+        return res.status(409).json({ message: "A profile with this email already exists", profile: existing });
+      }
+      const profile = await storage.createUserProfile(parsed.data);
+      res.status(201).json(profile);
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  app.get("/api/user-profiles/by-email/:email", async (req, res) => {
+    try {
+      const profile = await storage.getUserProfileByEmail(req.params.email.toLowerCase());
+      if (!profile) {
+        return res.status(404).json({ message: "Profile not found" });
+      }
+      res.json(profile);
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  app.get("/api/user-profiles/:id", async (req, res) => {
+    try {
+      const profile = await storage.getUserProfileById(req.params.id);
+      if (!profile) {
+        return res.status(404).json({ message: "Profile not found" });
+      }
+      res.json(profile);
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  app.patch("/api/user-profiles/:id", async (req, res) => {
+    try {
+      const existing = await storage.getUserProfileById(req.params.id);
+      if (!existing) {
+        return res.status(404).json({ message: "Profile not found" });
+      }
+      const updates = { ...req.body };
+      if (updates.email) {
+        updates.email = updates.email.toLowerCase();
+      }
+      delete updates.id;
+      delete updates.createdAt;
+      delete updates.updatedAt;
+      const profile = await storage.updateUserProfile(req.params.id, updates);
+      res.json(profile);
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  app.delete("/api/user-profiles/:id", async (req, res) => {
+    try {
+      const deleted = await storage.deleteUserProfile(req.params.id);
+      if (!deleted) {
+        return res.status(404).json({ message: "Profile not found" });
+      }
+      res.json({ message: "Profile deleted" });
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  app.post("/api/user-profiles/:id/saved-events", async (req, res) => {
+    try {
+      const profile = await storage.getUserProfileById(req.params.id);
+      if (!profile) {
+        return res.status(404).json({ message: "Profile not found" });
+      }
+      const { eventId } = req.body;
+      if (!eventId) {
+        return res.status(400).json({ message: "eventId is required" });
+      }
+      const event = await storage.getEventById(eventId);
+      if (!event) {
+        return res.status(404).json({ message: "Event not found" });
+      }
+      const saved = await storage.saveEvent(req.params.id, eventId);
+      res.status(201).json(saved);
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  app.delete("/api/user-profiles/:id/saved-events/:eventId", async (req, res) => {
+    try {
+      const removed = await storage.unsaveEvent(req.params.id, req.params.eventId);
+      if (!removed) {
+        return res.status(404).json({ message: "Saved event not found" });
+      }
+      res.json({ message: "Event unsaved" });
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  app.get("/api/user-profiles/:id/saved-events", async (req, res) => {
+    try {
+      const profile = await storage.getUserProfileById(req.params.id);
+      if (!profile) {
+        return res.status(404).json({ message: "Profile not found" });
+      }
+      const events = await storage.getSavedEvents(req.params.id);
+      res.json(events);
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  app.get("/api/user-profiles/:id/saved-events/:eventId/check", async (req, res) => {
+    try {
+      const saved = await storage.isEventSaved(req.params.id, req.params.eventId);
+      res.json({ saved });
+    } catch (err: any) {
       res.status(500).json({ message: err.message });
     }
   });

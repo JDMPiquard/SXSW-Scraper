@@ -7,10 +7,16 @@ import {
   type InsertScrapeJob,
   type SpeakerEnrichment,
   type InsertSpeakerEnrichment,
+  type UserProfile,
+  type InsertUserProfile,
+  type SavedEvent,
+  type InsertSavedEvent,
   users,
   sxswEvents,
   scrapeJobs,
   speakerEnrichments,
+  userProfiles,
+  savedEvents,
 } from "@shared/schema";
 import { eq, desc, and, sql, or } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
@@ -96,6 +102,18 @@ export interface IStorage {
     updates: Partial<ScrapeJob>,
   ): Promise<ScrapeJob | undefined>;
   getLatestScrapeJob(): Promise<ScrapeJob | null>;
+
+  createUserProfile(profile: InsertUserProfile): Promise<UserProfile>;
+  getUserProfileByEmail(email: string): Promise<UserProfile | undefined>;
+  getUserProfileById(id: string): Promise<UserProfile | undefined>;
+  updateUserProfile(id: string, updates: Partial<InsertUserProfile>): Promise<UserProfile | undefined>;
+  deleteUserProfile(id: string): Promise<boolean>;
+
+  saveEvent(userProfileId: string, eventId: string): Promise<SavedEvent>;
+  unsaveEvent(userProfileId: string, eventId: string): Promise<boolean>;
+  getSavedEvents(userProfileId: string): Promise<SxswEvent[]>;
+  isEventSaved(userProfileId: string, eventId: string): Promise<boolean>;
+  getSavedEventsByEmail(email: string): Promise<SxswEvent[]>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -622,6 +640,93 @@ export class DatabaseStorage implements IStorage {
       .orderBy(desc(scrapeJobs.startedAt))
       .limit(1);
     return job || null;
+  }
+
+  async createUserProfile(profile: InsertUserProfile): Promise<UserProfile> {
+    const [result] = await db.insert(userProfiles).values(profile).returning();
+    return result;
+  }
+
+  async getUserProfileByEmail(email: string): Promise<UserProfile | undefined> {
+    const [result] = await db
+      .select()
+      .from(userProfiles)
+      .where(eq(userProfiles.email, email.toLowerCase()));
+    return result;
+  }
+
+  async getUserProfileById(id: string): Promise<UserProfile | undefined> {
+    const [result] = await db
+      .select()
+      .from(userProfiles)
+      .where(eq(userProfiles.id, id));
+    return result;
+  }
+
+  async updateUserProfile(id: string, updates: Partial<InsertUserProfile>): Promise<UserProfile | undefined> {
+    const [result] = await db
+      .update(userProfiles)
+      .set({ ...updates, updatedAt: new Date() })
+      .where(eq(userProfiles.id, id))
+      .returning();
+    return result;
+  }
+
+  async deleteUserProfile(id: string): Promise<boolean> {
+    const result = await db
+      .delete(userProfiles)
+      .where(eq(userProfiles.id, id))
+      .returning();
+    return result.length > 0;
+  }
+
+  async saveEvent(userProfileId: string, eventId: string): Promise<SavedEvent> {
+    const [result] = await db
+      .insert(savedEvents)
+      .values({ userProfileId, eventId })
+      .onConflictDoNothing()
+      .returning();
+    if (!result) {
+      const [existing] = await db
+        .select()
+        .from(savedEvents)
+        .where(and(eq(savedEvents.userProfileId, userProfileId), eq(savedEvents.eventId, eventId)));
+      return existing;
+    }
+    return result;
+  }
+
+  async unsaveEvent(userProfileId: string, eventId: string): Promise<boolean> {
+    const result = await db
+      .delete(savedEvents)
+      .where(and(eq(savedEvents.userProfileId, userProfileId), eq(savedEvents.eventId, eventId)))
+      .returning();
+    return result.length > 0;
+  }
+
+  async getSavedEvents(userProfileId: string): Promise<SxswEvent[]> {
+    const results = await db
+      .select({ event: sxswEvents })
+      .from(savedEvents)
+      .innerJoin(sxswEvents, eq(savedEvents.eventId, sxswEvents.id))
+      .where(eq(savedEvents.userProfileId, userProfileId))
+      .orderBy(desc(savedEvents.savedAt));
+    return results.map(r => r.event);
+  }
+
+  async isEventSaved(userProfileId: string, eventId: string): Promise<boolean> {
+    const [result] = await db
+      .select({ id: savedEvents.id })
+      .from(savedEvents)
+      .where(and(eq(savedEvents.userProfileId, userProfileId), eq(savedEvents.eventId, eventId)))
+      .limit(1);
+    return !!result;
+  }
+
+  async getSavedEventsByEmail(email: string): Promise<SxswEvent[]> {
+    const profile = await this.getUserProfileByEmail(email);
+    if (!profile) return [];
+    return this.getSavedEvents(profile.id);
   }
 }
 

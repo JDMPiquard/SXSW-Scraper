@@ -61,6 +61,19 @@ Currently targeting SXSW 2026.
 - `scrape_jobs` - Tracks scraping progress (status, counts, errors)
 - `speaker_enrichments` - Caches Perplexity AI enrichment data per speaker (summary, companySummary, personLocation, companyLocation, keyInterests, linkedinUrl, companyWebsite, citations)
 - `users` - Default user table (unused)
+- `user_profiles` - User profiles keyed by email, with name, phone, role, company, bio, and JSONB preferences (interests, preferredTracks, preferredEventTypes, preferredTags, extensible with index signature)
+- `saved_events` - Junction table linking user profiles to saved events (unique constraint on userProfileId + eventId, cascading deletes)
+
+### User Profile API Endpoints
+- `POST /api/user-profiles` - Create a new user profile (email required, unique)
+- `GET /api/user-profiles/by-email/:email` - Look up profile by email
+- `GET /api/user-profiles/:id` - Get profile by ID
+- `PATCH /api/user-profiles/:id` - Update profile fields
+- `DELETE /api/user-profiles/:id` - Delete profile (cascades to saved events)
+- `POST /api/user-profiles/:id/saved-events` - Save an event (body: `{ eventId }`)
+- `DELETE /api/user-profiles/:id/saved-events/:eventId` - Unsave an event
+- `GET /api/user-profiles/:id/saved-events` - List all saved events for a profile
+- `GET /api/user-profiles/:id/saved-events/:eventId/check` - Check if event is saved
 
 ### Feature Flags (`server/feature-flags.ts`)
 - `AUTO_ENRICH_ON_SCRAPE` (default: `true`) - When enabled, AI enrichment of speakers and companies via Perplexity runs automatically after scraping completes. When disabled, scraping skips auto-enrichment but manual enrichment via the UI/API still works.

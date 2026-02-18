@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { pgTable, text, varchar, integer, boolean, timestamp, jsonb } from "drizzle-orm/pg-core";
+import { pgTable, text, varchar, integer, boolean, timestamp, jsonb, uniqueIndex } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
 
@@ -108,3 +108,50 @@ export const insertScrapeJobSchema = createInsertSchema(scrapeJobs).omit({
 
 export type InsertScrapeJob = z.infer<typeof insertScrapeJobSchema>;
 export type ScrapeJob = typeof scrapeJobs.$inferSelect;
+
+export interface UserPreferences {
+  interests?: string[];
+  preferredTracks?: string[];
+  preferredEventTypes?: string[];
+  preferredTags?: string[];
+  [key: string]: unknown;
+}
+
+export const userProfiles = pgTable("user_profiles", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  email: text("email").notNull().unique(),
+  name: text("name"),
+  phone: text("phone"),
+  role: text("role"),
+  company: text("company"),
+  bio: text("bio"),
+  preferences: jsonb("preferences").$type<UserPreferences>().default({}),
+  createdAt: timestamp("created_at").defaultNow(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+});
+
+export const insertUserProfileSchema = createInsertSchema(userProfiles).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+});
+
+export type InsertUserProfile = z.infer<typeof insertUserProfileSchema>;
+export type UserProfile = typeof userProfiles.$inferSelect;
+
+export const savedEvents = pgTable("saved_events", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  userProfileId: varchar("user_profile_id").notNull().references(() => userProfiles.id, { onDelete: "cascade" }),
+  eventId: varchar("event_id").notNull().references(() => sxswEvents.id, { onDelete: "cascade" }),
+  savedAt: timestamp("saved_at").defaultNow(),
+}, (table) => [
+  uniqueIndex("saved_events_user_event_idx").on(table.userProfileId, table.eventId),
+]);
+
+export const insertSavedEventSchema = createInsertSchema(savedEvents).omit({
+  id: true,
+  savedAt: true,
+});
+
+export type InsertSavedEvent = z.infer<typeof insertSavedEventSchema>;
+export type SavedEvent = typeof savedEvents.$inferSelect;
