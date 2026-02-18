@@ -56,6 +56,57 @@ export const vectorizationConfig = {
 };
 
 /**
+ * PERSON VECTORIZATION CONFIG
+ *
+ * Controls what text is combined into the vector embedding for person/speaker
+ * Qdrant points. These are standalone points separate from event points.
+ */
+export const personVectorizationConfig = {
+  maxLength: 8000,
+
+  fields: [
+    { field: "name", label: "Person", enabled: true },
+    { field: "title", label: "Title", enabled: true },
+    { field: "company", label: "Company", enabled: true },
+    { field: "bio", label: "Bio", enabled: true },
+    { field: "speakerType", label: "Role", enabled: true },
+  ],
+
+  enrichmentFields: [
+    { field: "summary", label: "About", enabled: true },
+    { field: "keyInterests", label: "Key Interests", enabled: true },
+    { field: "personLocation", label: "Location", enabled: true },
+    { field: "companySummary", label: "Company Details", enabled: true },
+    { field: "companyLocation", label: "Company Location", enabled: true },
+  ],
+
+  includeEventTitles: true,
+  eventTitlesLabel: "Speaking at",
+};
+
+/**
+ * COMPANY VECTORIZATION CONFIG
+ *
+ * Controls what text is combined into the vector embedding for company
+ * Qdrant points. These are standalone points separate from event points.
+ */
+export const companyVectorizationConfig = {
+  maxLength: 8000,
+
+  enrichmentFields: [
+    { field: "companySummary", label: "About", enabled: true },
+    { field: "companyLocation", label: "Location", enabled: true },
+    { field: "companyWebsite", label: "Website", enabled: true },
+  ],
+
+  includeSpeakerNames: true,
+  speakerNamesLabel: "People",
+
+  includeEventTitles: true,
+  eventTitlesLabel: "Events",
+};
+
+/**
  * QDRANT FILTERABLE FIELDS
  *
  * Defines which payload fields are indexed in Qdrant for filtering.
@@ -68,6 +119,7 @@ export const qdrantFilterableFields: Array<{
   field: string;
   schema: "keyword" | "text";
 }> = [
+  { field: "doc_type", schema: "keyword" },
   { field: "tracks", schema: "keyword" },
   { field: "event_type", schema: "keyword" },
   { field: "tags", schema: "keyword" },

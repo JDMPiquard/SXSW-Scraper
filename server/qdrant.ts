@@ -2,7 +2,7 @@ import { QdrantClient } from "@qdrant/js-client-rest";
 import { storage } from "./storage";
 import { log } from "./index";
 import type { SxswEvent, SpeakerEnrichment } from "@shared/schema";
-import { vectorizationConfig, qdrantFilterableFields } from "./event-document-config";
+import { vectorizationConfig, personVectorizationConfig, companyVectorizationConfig, qdrantFilterableFields } from "./event-document-config";
 
 const COLLECTION_NAME = "sxsw-events-2026";
 const VECTOR_SIZE = 1536;
@@ -216,6 +216,7 @@ function buildQdrantPayload(
   }
 
   return {
+    doc_type: "event",
     event_id: event.eventId,
     title: event.title,
     description: event.description || "",
@@ -360,6 +361,175 @@ function simpleHash(str: string, seed: number): number {
   return h;
 }
 
+export interface PersonData {
+  name: string;
+  title?: string;
+  company?: string;
+  imageUrl?: string;
+  bio?: string;
+  speakerType?: string;
+  entityId?: number;
+  profileUrl?: string;
+}
+
+export function buildPersonVectorizableText(
+  person: PersonData,
+  enrichment: SpeakerEnrichment | null,
+  eventTitles: string[],
+): string {
+  const config = personVectorizationConfig;
+  const parts: string[] = [];
+
+  for (const fieldDef of config.fields) {
+    if (!fieldDef.enabled) continue;
+    const value = (person as any)[fieldDef.field];
+    if (value) {
+      parts.push(`${fieldDef.label}: ${value}`);
+    }
+  }
+
+  if (enrichment) {
+    for (const fieldDef of config.enrichmentFields) {
+      if (!fieldDef.enabled) continue;
+      const value = (enrichment as any)[fieldDef.field];
+      if (value) {
+        parts.push(`${fieldDef.label}: ${value}`);
+      }
+    }
+  }
+
+  if (config.includeEventTitles && eventTitles.length > 0) {
+    parts.push(`${config.eventTitlesLabel}: ${eventTitles.join(", ")}`);
+  }
+
+  const text = parts.join("\n");
+  return text.substring(0, config.maxLength);
+}
+
+function buildPersonPayload(
+  person: PersonData,
+  enrichment: SpeakerEnrichment | null,
+  eventTitles: string[],
+): Record<string, any> {
+  return {
+    doc_type: "person",
+    person_name: person.name,
+    title: person.title || "",
+    company: person.company || "",
+    image_url: person.imageUrl || "",
+    bio: person.bio || "",
+    speaker_type: person.speakerType || "",
+    entity_id: person.entityId || null,
+    profile_url: person.profileUrl || "",
+    event_titles: eventTitles,
+    event_count: eventTitles.length,
+    enriched_summary: enrichment?.summary || "",
+    enriched_key_interests: enrichment?.keyInterests || "",
+    enriched_location: enrichment?.personLocation || "",
+    linkedin_url: enrichment?.linkedinUrl || "",
+    company_summary: enrichment?.companySummary || "",
+    company_location: enrichment?.companyLocation || "",
+    company_website: enrichment?.companyWebsite || "",
+    company_names: person.company ? [person.company] : [],
+    searchable_text: buildPersonVectorizableText(person, enrichment, eventTitles),
+  };
+}
+
+export async function uploadPersonToQdrant(
+  person: PersonData,
+  enrichment: SpeakerEnrichment | null,
+  eventTitles: string[],
+): Promise<string> {
+  const textToEmbed = buildPersonVectorizableText(person, enrichment, eventTitles);
+  const payload = buildPersonPayload(person, enrichment, eventTitles);
+
+  const vector = await generateEmbedding(textToEmbed);
+  const pointId = generateDeterministicId(`person:${person.name}`);
+
+  const client = getQdrantClient();
+  await client.upsert(COLLECTION_NAME, {
+    wait: true,
+    points: [{ id: pointId, vector, payload }],
+  });
+
+  return pointId;
+}
+
+export function buildCompanyVectorizableText(
+  companyName: string,
+  enrichment: SpeakerEnrichment | null,
+  speakerNames: string[],
+  eventTitles: string[],
+): string {
+  const config = companyVectorizationConfig;
+  const parts: string[] = [];
+
+  parts.push(`Company: ${companyName}`);
+
+  if (enrichment) {
+    for (const fieldDef of config.enrichmentFields) {
+      if (!fieldDef.enabled) continue;
+      const value = (enrichment as any)[fieldDef.field];
+      if (value) {
+        parts.push(`${fieldDef.label}: ${value}`);
+      }
+    }
+  }
+
+  if (config.includeSpeakerNames && speakerNames.length > 0) {
+    parts.push(`${config.speakerNamesLabel}: ${speakerNames.join(", ")}`);
+  }
+
+  if (config.includeEventTitles && eventTitles.length > 0) {
+    parts.push(`${config.eventTitlesLabel}: ${eventTitles.join(", ")}`);
+  }
+
+  const text = parts.join("\n");
+  return text.substring(0, config.maxLength);
+}
+
+function buildCompanyPayload(
+  companyName: string,
+  enrichment: SpeakerEnrichment | null,
+  speakerNames: string[],
+  eventTitles: string[],
+): Record<string, any> {
+  return {
+    doc_type: "company",
+    company_name: companyName,
+    company_names: [companyName],
+    speaker_names: speakerNames,
+    speaker_count: speakerNames.length,
+    event_titles: eventTitles,
+    event_count: eventTitles.length,
+    company_summary: enrichment?.companySummary || "",
+    company_location: enrichment?.companyLocation || "",
+    company_website: enrichment?.companyWebsite || "",
+    searchable_text: buildCompanyVectorizableText(companyName, enrichment, speakerNames, eventTitles),
+  };
+}
+
+export async function uploadCompanyToQdrant(
+  companyName: string,
+  enrichment: SpeakerEnrichment | null,
+  speakerNames: string[],
+  eventTitles: string[],
+): Promise<string> {
+  const textToEmbed = buildCompanyVectorizableText(companyName, enrichment, speakerNames, eventTitles);
+  const payload = buildCompanyPayload(companyName, enrichment, speakerNames, eventTitles);
+
+  const vector = await generateEmbedding(textToEmbed);
+  const pointId = generateDeterministicId(`company:${companyName}`);
+
+  const client = getQdrantClient();
+  await client.upsert(COLLECTION_NAME, {
+    wait: true,
+    points: [{ id: pointId, vector, payload }],
+  });
+
+  return pointId;
+}
+
 let qdrantSyncRunning = false;
 let qdrantSyncCancelled = false;
 let qdrantSyncProgress: {
@@ -385,6 +555,48 @@ export function cancelQdrantSync(): boolean {
   return true;
 }
 
+async function uploadAllEventsInternal(): Promise<{
+  uploaded: number;
+  errors: number;
+  total: number;
+}> {
+  let uploaded = 0;
+  let errors = 0;
+
+  const events = await storage.getQdrantUnuploadedEvents();
+  const total = events.length;
+  qdrantSyncProgress = { uploaded: 0, errors: 0, total, status: "running" };
+
+  log(`Starting Qdrant upload for ${total} events...`, "qdrant");
+
+  for (const event of events) {
+    if (qdrantSyncCancelled) {
+      log(`Qdrant sync cancelled after ${uploaded} uploads.`, "qdrant");
+      qdrantSyncProgress = { uploaded, errors, total, status: "cancelled" };
+      return { uploaded, errors, total };
+    }
+
+    try {
+      const pointId = await uploadEventToQdrant(event);
+      await storage.markEventQdrantUploaded(event.id, pointId);
+      uploaded++;
+      qdrantSyncProgress = { uploaded, errors, total, status: "running" };
+
+      if (uploaded % 20 === 0) {
+        log(`Uploaded ${uploaded}/${total} events to Qdrant`, "qdrant");
+      }
+    } catch (err: any) {
+      errors++;
+      qdrantSyncProgress = { uploaded, errors, total, status: "running" };
+      log(`Error uploading event ${event.eventId} to Qdrant: ${err.message}`, "qdrant");
+    }
+  }
+
+  qdrantSyncProgress = { uploaded, errors, total, status: "completed" };
+  log(`Event upload complete. ${uploaded} uploaded, ${errors} errors.`, "qdrant");
+  return { uploaded, errors, total };
+}
+
 export async function uploadAllEventsToQdrant(): Promise<{
   uploaded: number;
   errors: number;
@@ -398,49 +610,13 @@ export async function uploadAllEventsToQdrant(): Promise<{
   qdrantSyncCancelled = false;
   qdrantSyncProgress = { uploaded: 0, errors: 0, total: 0, status: "running" };
 
-  let uploaded = 0;
-  let errors = 0;
-  let total = 0;
-
   try {
     qdrantClient = null;
     await ensureCollection();
-
-    const events = await storage.getQdrantUnuploadedEvents();
-    total = events.length;
-    qdrantSyncProgress = { uploaded: 0, errors: 0, total, status: "running" };
-
-    log(`Starting Qdrant upload for ${total} events...`, "qdrant");
-
-    for (const event of events) {
-      if (qdrantSyncCancelled) {
-        log(`Qdrant sync cancelled after ${uploaded} uploads.`, "qdrant");
-        qdrantSyncProgress = { uploaded, errors, total, status: "cancelled" };
-        return { uploaded, errors, total };
-      }
-
-      try {
-        const pointId = await uploadEventToQdrant(event);
-        await storage.markEventQdrantUploaded(event.id, pointId);
-        uploaded++;
-        qdrantSyncProgress = { uploaded, errors, total, status: "running" };
-
-        if (uploaded % 20 === 0) {
-          log(`Uploaded ${uploaded}/${total} events to Qdrant`, "qdrant");
-        }
-      } catch (err: any) {
-        errors++;
-        qdrantSyncProgress = { uploaded, errors, total, status: "running" };
-        log(`Error uploading event ${event.eventId} to Qdrant: ${err.message}`, "qdrant");
-      }
-    }
-
-    qdrantSyncProgress = { uploaded, errors, total, status: "completed" };
-    log(`Qdrant upload complete. ${uploaded} uploaded, ${errors} errors.`, "qdrant");
-    return { uploaded, errors, total };
+    return await uploadAllEventsInternal();
   } catch (err: any) {
     log(`Qdrant sync failed: ${err.message}`, "qdrant");
-    qdrantSyncProgress = { uploaded, errors, total, status: "error", errorMessage: err.message };
+    qdrantSyncProgress = { uploaded: 0, errors: 0, total: 0, status: "error", errorMessage: err.message };
     throw err;
   } finally {
     qdrantSyncRunning = false;
@@ -463,12 +639,20 @@ export async function searchQdrant(params: {
   endDate?: string;
   startTime?: string;
   endTime?: string;
+  docTypes?: string[];
 }): Promise<any[]> {
   const client = getQdrantClient();
 
   const queryVector = await generateEmbedding(params.query);
 
   const mustFilters: any[] = [];
+
+  if (params.docTypes && params.docTypes.length > 0) {
+    mustFilters.push({
+      key: "doc_type",
+      match: { any: params.docTypes },
+    });
+  }
 
   if (params.tracks && params.tracks.length > 0) {
     mustFilters.push({
@@ -669,6 +853,91 @@ export function getLastQdrantSyncResult() {
   return lastQdrantSyncResult;
 }
 
+export async function uploadAllPeopleToQdrant(): Promise<{
+  uploaded: number;
+  errors: number;
+  total: number;
+}> {
+  const presenters = await storage.getAllPresenters();
+  let uploaded = 0;
+  let errors = 0;
+  const total = presenters.length;
+
+  log(`Starting Qdrant upload for ${total} people...`, "qdrant");
+
+  for (const presenter of presenters) {
+    if (qdrantSyncCancelled) {
+      log(`People sync cancelled after ${uploaded} uploads.`, "qdrant");
+      return { uploaded, errors, total };
+    }
+
+    try {
+      const presenterDetail = await storage.getPresenterByName(presenter.name);
+      const eventTitles = presenterDetail.events.map(e => e.title);
+      const personData: PersonData = {
+        name: presenter.name,
+        title: presenterDetail.speaker?.title,
+        company: presenterDetail.speaker?.company,
+        imageUrl: presenterDetail.speaker?.imageUrl,
+        bio: presenterDetail.speaker?.bio,
+        speakerType: presenterDetail.speaker?.speakerType,
+        entityId: presenterDetail.speaker?.entityId,
+        profileUrl: presenterDetail.speaker?.profileUrl,
+      };
+      await uploadPersonToQdrant(personData, presenterDetail.enrichment, eventTitles);
+      uploaded++;
+
+      if (uploaded % 50 === 0) {
+        log(`Uploaded ${uploaded}/${total} people to Qdrant`, "qdrant");
+      }
+    } catch (err: any) {
+      errors++;
+      log(`Error uploading person ${presenter.name} to Qdrant: ${err.message}`, "qdrant");
+    }
+  }
+
+  log(`People upload complete. ${uploaded} uploaded, ${errors} errors.`, "qdrant");
+  return { uploaded, errors, total };
+}
+
+export async function uploadAllCompaniesToQdrant(): Promise<{
+  uploaded: number;
+  errors: number;
+  total: number;
+}> {
+  const companies = await storage.getAllCompanies();
+  let uploaded = 0;
+  let errors = 0;
+  const total = companies.length;
+
+  log(`Starting Qdrant upload for ${total} companies...`, "qdrant");
+
+  for (const company of companies) {
+    if (qdrantSyncCancelled) {
+      log(`Companies sync cancelled after ${uploaded} uploads.`, "qdrant");
+      return { uploaded, errors, total };
+    }
+
+    try {
+      const companyDetail = await storage.getCompanyByName(company.company);
+      const speakerNames = companyDetail.speakers.map(s => s.name);
+      const eventTitles = companyDetail.events.map(e => e.title);
+      await uploadCompanyToQdrant(company.company, companyDetail.enrichment, speakerNames, eventTitles);
+      uploaded++;
+
+      if (uploaded % 50 === 0) {
+        log(`Uploaded ${uploaded}/${total} companies to Qdrant`, "qdrant");
+      }
+    } catch (err: any) {
+      errors++;
+      log(`Error uploading company ${company.company} to Qdrant: ${err.message}`, "qdrant");
+    }
+  }
+
+  log(`Companies upload complete. ${uploaded} uploaded, ${errors} errors.`, "qdrant");
+  return { uploaded, errors, total };
+}
+
 export async function uploadAllToQdrant(): Promise<{
   uploaded: number;
   errors: number;
@@ -682,4 +951,37 @@ export async function uploadAllToQdrant(): Promise<{
   };
 
   return result;
+}
+
+export async function uploadAllEntitiesToQdrant(): Promise<{
+  events: { uploaded: number; errors: number; total: number };
+  people: { uploaded: number; errors: number; total: number };
+  companies: { uploaded: number; errors: number; total: number };
+}> {
+  if (qdrantSyncRunning) {
+    throw new Error("Qdrant sync is already running.");
+  }
+
+  qdrantSyncRunning = true;
+  qdrantSyncCancelled = false;
+
+  try {
+    qdrantClient = null;
+    await ensureCollection();
+
+    const eventsResult = await uploadAllEventsInternal();
+    const peopleResult = await uploadAllPeopleToQdrant();
+    const companiesResult = await uploadAllCompaniesToQdrant();
+
+    lastQdrantSyncResult = {
+      uploaded: eventsResult.uploaded + peopleResult.uploaded + companiesResult.uploaded,
+      errors: eventsResult.errors + peopleResult.errors + companiesResult.errors,
+      total: eventsResult.total + peopleResult.total + companiesResult.total,
+      syncedAt: new Date().toISOString(),
+    };
+
+    return { events: eventsResult, people: peopleResult, companies: companiesResult };
+  } finally {
+    qdrantSyncRunning = false;
+  }
 }

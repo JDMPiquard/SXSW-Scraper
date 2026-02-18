@@ -308,7 +308,7 @@ export function registerMobileRoutes(app: Express): void {
 
   app.post("/api/mobile/ai-search", async (req, res) => {
     try {
-      const { query, maxResults, filters, backend, rerank, startDate, endDate, startTime, endTime } = req.body;
+      const { query, maxResults, filters, backend, rerank, startDate, endDate, startTime, endTime, types } = req.body;
       if (!query || typeof query !== "string") {
         return res.status(400).json({ message: "query is required" });
       }
@@ -333,6 +333,9 @@ export function registerMobileRoutes(app: Express): void {
           companyNames: toArray(filters.company_names),
         } : {};
 
+        const validDocTypes = ["event", "person", "company"];
+        const docTypes = types ? toArray(types)?.filter((t: string) => validDocTypes.includes(t)) : undefined;
+
         const shouldRerank = rerank !== false && isRerankConfigured();
         const desiredLimit = maxResults || 20;
         const prefetchLimit = shouldRerank ? Math.max(desiredLimit * 3, 100) : desiredLimit;
@@ -345,6 +348,7 @@ export function registerMobileRoutes(app: Express): void {
           endDate: endDate || undefined,
           startTime: startTime || undefined,
           endTime: endTime || undefined,
+          docTypes: docTypes && docTypes.length > 0 ? docTypes : undefined,
         });
 
         let reranked = false;
@@ -363,17 +367,93 @@ export function registerMobileRoutes(app: Express): void {
 
         const enrichedResults: any[] = [];
         for (const result of results) {
-          const eventId = result.payload?.event_id;
-          if (eventId) {
-            const event = await storage.getEventByEventId(eventId);
-            if (event) {
-              const enriched = await enrichEvent(event);
-              enrichedResults.push({
-                type: "event",
-                score: result.score,
-                originalScore: (result as any).originalScore,
-                data: enriched,
-              });
+          const docType = result.payload?.doc_type || "event";
+
+          if (docType === "person") {
+            const personName = result.payload?.person_name;
+            if (personName) {
+              try {
+                const presenterDetail = await storage.getPresenterByName(personName);
+                enrichedResults.push({
+                  type: "person",
+                  score: result.score,
+                  originalScore: (result as any).originalScore,
+                  data: {
+                    name: personName,
+                    title: result.payload?.title || presenterDetail.speaker?.title || "",
+                    company: result.payload?.company || presenterDetail.speaker?.company || "",
+                    imageUrl: result.payload?.image_url || presenterDetail.speaker?.imageUrl || "",
+                    bio: result.payload?.bio || presenterDetail.speaker?.bio || "",
+                    speakerType: result.payload?.speaker_type || presenterDetail.speaker?.speakerType || "",
+                    profileUrl: result.payload?.profile_url || presenterDetail.speaker?.profileUrl || "",
+                    eventCount: presenterDetail.events.length,
+                    enrichment: presenterDetail.enrichment ? {
+                      summary: presenterDetail.enrichment.summary,
+                      keyInterests: presenterDetail.enrichment.keyInterests,
+                      personLocation: presenterDetail.enrichment.personLocation,
+                      linkedinUrl: presenterDetail.enrichment.linkedinUrl,
+                      companySummary: presenterDetail.enrichment.companySummary,
+                      companyLocation: presenterDetail.enrichment.companyLocation,
+                      companyWebsite: presenterDetail.enrichment.companyWebsite,
+                    } : null,
+                  },
+                });
+              } catch {
+                enrichedResults.push({
+                  type: "person",
+                  score: result.score,
+                  originalScore: (result as any).originalScore,
+                  data: result.payload,
+                });
+              }
+            }
+          } else if (docType === "company") {
+            const companyName = result.payload?.company_name;
+            if (companyName) {
+              try {
+                const companyDetail = await storage.getCompanyByName(companyName);
+                enrichedResults.push({
+                  type: "company",
+                  score: result.score,
+                  originalScore: (result as any).originalScore,
+                  data: {
+                    company: companyName,
+                    speakerCount: companyDetail.speakers.length,
+                    eventCount: companyDetail.events.length,
+                    speakers: companyDetail.speakers.map(s => ({
+                      name: s.name,
+                      title: s.title || "",
+                      imageUrl: s.imageUrl || "",
+                    })),
+                    enrichment: companyDetail.enrichment ? {
+                      companySummary: companyDetail.enrichment.companySummary,
+                      companyLocation: companyDetail.enrichment.companyLocation,
+                      companyWebsite: companyDetail.enrichment.companyWebsite,
+                    } : null,
+                  },
+                });
+              } catch {
+                enrichedResults.push({
+                  type: "company",
+                  score: result.score,
+                  originalScore: (result as any).originalScore,
+                  data: result.payload,
+                });
+              }
+            }
+          } else {
+            const eventId = result.payload?.event_id;
+            if (eventId) {
+              const event = await storage.getEventByEventId(eventId);
+              if (event) {
+                const enriched = await enrichEvent(event);
+                enrichedResults.push({
+                  type: "event",
+                  score: result.score,
+                  originalScore: (result as any).originalScore,
+                  data: enriched,
+                });
+              }
             }
           }
         }
@@ -573,6 +653,10 @@ export function registerMobileRoutes(app: Express): void {
           let values: string[] = [];
           let description = "";
           switch (f.field) {
+            case "doc_type":
+              values = ["event", "person", "company"];
+              description = "Document type (use 'types' parameter in search body instead for convenience)";
+              break;
             case "tracks":
               values = tracks.map(t => t.track);
               description = "Conference tracks (e.g. 'Tech & AI', 'Music')";
@@ -616,6 +700,11 @@ export function registerMobileRoutes(app: Express): void {
 
       res.json({
         filters: filterFields,
+        types: {
+          description: "Filter results by entity type. Pass as array in 'types' field of the search request body.",
+          values: ["event", "person", "company"],
+          default: "all types returned when not specified",
+        },
         backends: [
           { id: "qdrant", description: "Semantic vector search with optional BGE reranking (default)", supportsFilters: true },
           { id: "r2", description: "Cloudflare AutoRAG document search", supportsFilters: false },

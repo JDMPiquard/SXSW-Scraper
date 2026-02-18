@@ -22,8 +22,8 @@ The frontend, built with React, Vite, and TanStack Query, provides an interactiv
 - **File Storage**: Cloudflare R2 (S3-compatible) stores individual event JSON files for AI search.
 - **Speaker/Company Enrichment**: Utilizes Perplexity API ("sonar" model) to generate summaries, locations, and key interests for speakers and companies, cached in the database.
 - **LLM Integration**: Anthropic Claude Sonnet 4.5 is used for robust extraction and tag generation for unofficial events. Prompts are externalized for flexibility.
-- **Vector Search**: Qdrant Cloud provides semantic search capabilities using OpenAI `text-embedding-3-small` embeddings. It supports hybrid search with rich payload filtering and BGE reranking via Cloudflare Workers AI.
-- **Configuration**: `event-document-config.ts` centrally defines what data is included in Qdrant vectorization, R2 uploads, and Qdrant filterable fields.
+- **Vector Search**: Qdrant Cloud provides semantic search capabilities using OpenAI `text-embedding-3-small` embeddings. It supports hybrid search with rich payload filtering and BGE reranking via Cloudflare Workers AI. The same Qdrant collection stores events, people (speakers), and companies as separate document types, distinguished by a `doc_type` field (`event`, `person`, `company`).
+- **Configuration**: `event-document-config.ts` centrally defines what data is included in Qdrant vectorization (including `personVectorizationConfig` and `companyVectorizationConfig`), R2 uploads, and Qdrant filterable fields.
 - **Feature Flags**: Allow dynamic enabling/disabling of features like `AUTO_ENRICH_ON_SCRAPE`.
 - **API**: An Express.js backend serves various endpoints for events, scraping, R2, Qdrant, speaker/company enrichment, and a dedicated `/api/mobile/` suite for external mobile app consumption, including AI-powered search.
 

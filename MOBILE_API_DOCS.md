@@ -324,6 +324,7 @@ Perform AI-powered semantic search using either Qdrant vector search or Cloudfla
   "maxResults": 20,
   "backend": "qdrant",
   "rerank": true,
+  "types": ["event", "person", "company"],
   "filters": {
     "tracks": ["Tech & AI"],
     "event_type": ["Panel"],
@@ -341,19 +342,22 @@ Perform AI-powered semantic search using either Qdrant vector search or Cloudfla
 }
 ```
 
-| Field        | Type   | Default   | Description |
-|--------------|--------|-----------|-------------|
-| `query`      | string | **required** | Natural language search query |
-| `maxResults` | number | 20        | Maximum number of results |
-| `backend`    | string | `qdrant`  | Search backend: `qdrant` or `r2` |
-| `rerank`     | bool   | true      | Enable BGE reranking (Qdrant only) |
-| `filters`    | object | —         | Filter object (Qdrant only, see below) |
-| `startDate`  | string | —         | Filter events on or after (YYYY-MM-DD) |
-| `endDate`    | string | —         | Filter events on or before (YYYY-MM-DD) |
-| `startTime`  | string | —         | Filter events starting at or after (e.g. `09:00 AM`) |
-| `endTime`    | string | —         | Filter events starting at or before (e.g. `05:00 PM`) |
+| Field        | Type     | Default   | Description |
+|--------------|----------|-----------|-------------|
+| `query`      | string   | **required** | Natural language search query |
+| `maxResults` | number   | 20        | Maximum number of results |
+| `backend`    | string   | `qdrant`  | Search backend: `qdrant` or `r2` |
+| `rerank`     | bool     | true      | Enable BGE reranking (Qdrant only) |
+| `types`      | string[] | all       | Filter by entity type: `event`, `person`, `company`. Omit to search all types. |
+| `filters`    | object   | —         | Filter object (Qdrant only, see below) |
+| `startDate`  | string   | —         | Filter events on or after (YYYY-MM-DD) |
+| `endDate`    | string   | —         | Filter events on or before (YYYY-MM-DD) |
+| `startTime`  | string   | —         | Filter events starting at or after (e.g. `09:00 AM`) |
+| `endTime`    | string   | —         | Filter events starting at or before (e.g. `05:00 PM`) |
 
 **Response:**
+
+Results are a mixed array of events, people, and companies, each with a `type` field to distinguish them:
 
 ```json
 {
@@ -372,27 +376,47 @@ Perform AI-powered semantic search using either Qdrant vector search or Cloudfla
       "type": "person",
       "score": 0.82,
       "data": {
-        "speaker": {...},
-        "events": [Event],
-        "enrichment": ...,
-        "personEnrichment": ...,
-        "companyEnrichment": ...
+        "name": "Jane Doe",
+        "title": "CEO",
+        "company": "Acme Corp",
+        "imageUrl": "...",
+        "bio": "...",
+        "speakerType": "Primary",
+        "profileUrl": "...",
+        "eventCount": 3,
+        "enrichment": {
+          "summary": "...",
+          "keyInterests": "...",
+          "personLocation": "Austin, TX",
+          "linkedinUrl": "...",
+          "companySummary": "...",
+          "companyLocation": "...",
+          "companyWebsite": "..."
+        }
       }
     },
     {
       "type": "company",
       "score": 0.75,
       "data": {
-        "company": "...",
-        "speakers": [...],
-        "events": [Event],
-        "enrichment": ...,
-        "companyEnrichment": ...
+        "company": "Acme Corp",
+        "speakerCount": 5,
+        "eventCount": 8,
+        "speakers": [
+          { "name": "Jane Doe", "title": "CEO", "imageUrl": "..." }
+        ],
+        "enrichment": {
+          "companySummary": "...",
+          "companyLocation": "...",
+          "companyWebsite": "..."
+        }
       }
     }
   ]
 }
 ```
+
+**Note:** Speaker and company profiles must be uploaded to Qdrant first using the upload endpoints below. Use `POST /api/qdrant/upload-all-entities` to upload all events, people, and companies at once.
 
 ---
 
@@ -410,6 +434,12 @@ Returns available filter fields and values for AI search, plus available search 
 {
   "filters": [
     {
+      "field": "doc_type",
+      "type": "keyword",
+      "description": "Document type (use 'types' parameter in search body instead for convenience)",
+      "values": ["event", "person", "company"]
+    },
+    {
       "field": "tracks",
       "type": "keyword[]",
       "description": "Conference tracks",
@@ -422,12 +452,71 @@ Returns available filter fields and values for AI search, plus available search 
       "values": ["Panel", "Session", ...]
     }
   ],
+  "types": {
+    "description": "Filter results by entity type. Pass as array in 'types' field of the search request body.",
+    "values": ["event", "person", "company"],
+    "default": "all types returned when not specified"
+  },
   "backends": [
     { "id": "qdrant", "description": "Semantic vector search with optional BGE reranking (default)", "supportsFilters": true },
     { "id": "r2", "description": "Cloudflare AutoRAG document search", "supportsFilters": false }
   ]
 }
 ```
+
+---
+
+## Qdrant Entity Upload Endpoints
+
+These endpoints are used to upload events, people, and company profiles to Qdrant for vector search. All endpoints run uploads in the background.
+
+### Upload Events Only
+
+```
+POST /api/qdrant/upload-all
+```
+
+Uploads all un-uploaded events to Qdrant. Each event gets `doc_type: "event"`.
+
+### Upload People Only
+
+```
+POST /api/qdrant/upload-people
+```
+
+Uploads all unique speakers/presenters as standalone Qdrant points with `doc_type: "person"`. Each person point includes their bio, enrichment data, and associated event titles.
+
+### Upload Companies Only
+
+```
+POST /api/qdrant/upload-companies
+```
+
+Uploads all unique companies as standalone Qdrant points with `doc_type: "company"`. Each company point includes enrichment data, associated speaker names, and event titles.
+
+### Upload All Entities (Events + People + Companies)
+
+```
+POST /api/qdrant/upload-all-entities
+```
+
+Uploads events, people, and companies to Qdrant sequentially. This is the recommended endpoint for a full sync.
+
+### Check Upload Progress
+
+```
+GET /api/qdrant/progress
+```
+
+Returns current sync status and progress counters.
+
+### Cancel Upload
+
+```
+POST /api/qdrant/cancel
+```
+
+Cancels an in-progress upload.
 
 ---
 

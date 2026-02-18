@@ -7,7 +7,7 @@ import { requireAuth, optionalAuth, isStytchConfigured, getStytchClient } from "
 import { startScraping, isScrapingActive } from "./scraper";
 import { startUnofficialScraping, isUnofficialScrapingActive, cancelUnofficialScraping } from "./unofficial-scraper";
 import { uploadAllToR2, uploadAllToR2Background, uploadAllEventsToR2, uploadAllPeopleToR2, uploadAllCompaniesToR2, isR2Configured, getLastSyncResult, isR2SyncRunning, getR2SyncProgress, cancelR2Sync } from "./r2";
-import { isQdrantConfigured, isQdrantUrlConfigured, hasQdrantApiKey, ensureCollection, getCollectionInfo, uploadAllToQdrant, searchQdrant, rerankWithCloudflare, isRerankConfigured, getLastQdrantSyncResult, isQdrantSyncRunning, getQdrantSyncProgress, cancelQdrantSync } from "./qdrant";
+import { isQdrantConfigured, isQdrantUrlConfigured, hasQdrantApiKey, ensureCollection, getCollectionInfo, uploadAllToQdrant, searchQdrant, rerankWithCloudflare, isRerankConfigured, getLastQdrantSyncResult, isQdrantSyncRunning, getQdrantSyncProgress, cancelQdrantSync, uploadAllPeopleToQdrant, uploadAllCompaniesToQdrant, uploadAllEntitiesToQdrant } from "./qdrant";
 import { enrichSpeaker, enrichCompany, isPerplexityConfigured } from "./perplexity";
 import { registerMobileRoutes } from "./mobile-routes";
 import { setupSwagger } from "./swagger";
@@ -707,6 +707,63 @@ export async function registerRoutes(
         running: isQdrantSyncRunning(),
         progress: getQdrantSyncProgress(),
       });
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  app.post("/api/qdrant/upload-people", async (_req, res) => {
+    try {
+      if (!isQdrantConfigured()) {
+        return res.status(400).json({
+          message: "Qdrant is not fully configured. Set QDRANT_URL, QDRANT_API_KEY, and OPENAI_API_KEY.",
+        });
+      }
+      if (isQdrantSyncRunning()) {
+        return res.status(409).json({ message: "Qdrant sync is already running." });
+      }
+      uploadAllPeopleToQdrant().catch((err) => {
+        console.error("Qdrant people sync error:", err.message);
+      });
+      res.json({ message: "Qdrant people upload started in background.", running: true });
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  app.post("/api/qdrant/upload-companies", async (_req, res) => {
+    try {
+      if (!isQdrantConfigured()) {
+        return res.status(400).json({
+          message: "Qdrant is not fully configured. Set QDRANT_URL, QDRANT_API_KEY, and OPENAI_API_KEY.",
+        });
+      }
+      if (isQdrantSyncRunning()) {
+        return res.status(409).json({ message: "Qdrant sync is already running." });
+      }
+      uploadAllCompaniesToQdrant().catch((err) => {
+        console.error("Qdrant companies sync error:", err.message);
+      });
+      res.json({ message: "Qdrant companies upload started in background.", running: true });
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  app.post("/api/qdrant/upload-all-entities", async (_req, res) => {
+    try {
+      if (!isQdrantConfigured()) {
+        return res.status(400).json({
+          message: "Qdrant is not fully configured. Set QDRANT_URL, QDRANT_API_KEY, and OPENAI_API_KEY.",
+        });
+      }
+      if (isQdrantSyncRunning()) {
+        return res.status(409).json({ message: "Qdrant sync is already running." });
+      }
+      uploadAllEntitiesToQdrant().catch((err) => {
+        console.error("Qdrant full entities sync error:", err.message);
+      });
+      res.json({ message: "Qdrant full entity upload (events + people + companies) started in background.", running: true });
     } catch (err: any) {
       res.status(500).json({ message: err.message });
     }
