@@ -598,8 +598,10 @@ export async function registerRoutes(
         return res.status(409).json({ message: "An enrichment job is already running" });
       }
       const limit = req.body?.limit ? parseInt(req.body.limit, 10) : undefined;
-      res.json({ message: `Auto-enrichment started${limit ? ` (limit: ${limit})` : ""}`, started: true });
-      runAutoEnrich({ limit }).catch((err) => {
+      const types = Array.isArray(req.body?.types) ? req.body.types : undefined;
+      const typesLabel = types ? types.join(", ") : "speakers, companies";
+      res.json({ message: `Auto-enrichment started for ${typesLabel}${limit ? ` (limit: ${limit})` : ""}`, started: true });
+      runAutoEnrich({ limit, types }).catch((err) => {
         console.error("Auto-enrichment failed:", err.message);
       });
     } catch (err: any) {

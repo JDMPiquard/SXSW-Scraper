@@ -423,6 +423,7 @@ export default function Dashboard() {
   });
 
   const [enrichModalOpen, setEnrichModalOpen] = useState(false);
+  const [enrichTypes, setEnrichTypes] = useState<Set<string>>(new Set(["speakers", "companies"]));
 
   const enrichStatusQuery = useQuery<{ running: boolean }>({
     queryKey: ["/api/enrich/status"],
@@ -430,9 +431,11 @@ export default function Dashboard() {
   });
 
   const enrichMutation = useMutation({
-    mutationFn: (limit?: number) => apiRequest("POST", "/api/enrich/auto", limit ? { limit } : {}),
+    mutationFn: ({ limit, types }: { limit?: number; types: string[] }) =>
+      apiRequest("POST", "/api/enrich/auto", { ...(limit ? { limit } : {}), types }),
     onSuccess: () => {
-      toast({ title: "Auto-enrichment started", description: "AI enrichment of speakers and companies is running in the background..." });
+      const labels = Array.from(enrichTypes).join(", ");
+      toast({ title: "Auto-enrichment started", description: `Enriching ${labels} in the background...` });
       setEnrichModalOpen(false);
       queryClient.invalidateQueries({ queryKey: ["/api/enrich/status"] });
     },
@@ -1277,18 +1280,59 @@ export default function Dashboard() {
       <Dialog open={enrichModalOpen} onOpenChange={setEnrichModalOpen}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Auto-Enrich Speakers & Companies</DialogTitle>
+            <DialogTitle data-testid="enrich-modal-title">Auto-Enrich</DialogTitle>
             <DialogDescription>
-              This will use the Perplexity AI to enrich all unenriched speakers and companies with additional details like summaries, locations, and LinkedIn URLs.
+              Select which data types to enrich using Perplexity AI. This adds summaries, locations, LinkedIn URLs, and other details.
             </DialogDescription>
           </DialogHeader>
+          <div className="space-y-2 py-2">
+            {([
+              { key: "speakers", label: "Speakers", icon: Users, count: stats?.uniquePresenters || 0, enriched: stats?.enrichedPresenters || 0 },
+              { key: "companies", label: "Companies", icon: Building2, count: stats?.uniqueCompanies || 0, enriched: stats?.enrichedCompanies || 0 },
+            ] as const).map((item) => {
+              const selected = enrichTypes.has(item.key);
+              const unenriched = item.count - item.enriched;
+              return (
+                <button
+                  key={item.key}
+                  onClick={() => {
+                    setEnrichTypes((prev) => {
+                      const next = new Set(prev);
+                      if (next.has(item.key)) {
+                        next.delete(item.key);
+                      } else {
+                        next.add(item.key);
+                      }
+                      return next;
+                    });
+                  }}
+                  className={`w-full flex items-center gap-3 px-4 py-3 rounded-md border transition-colors ${
+                    selected
+                      ? "border-primary bg-primary/5"
+                      : "border-border"
+                  }`}
+                  data-testid={`toggle-enrich-${item.key}`}
+                >
+                  <div className={`w-5 h-5 rounded border flex items-center justify-center transition-colors ${
+                    selected ? "bg-primary border-primary" : "border-muted-foreground/30"
+                  }`}>
+                    {selected && <CheckCircle2 className="w-4 h-4 text-primary-foreground" />}
+                  </div>
+                  <item.icon className="w-4 h-4 text-muted-foreground" />
+                  <span className="text-sm font-medium flex-1 text-left">{item.label}</span>
+                  <span className="text-xs text-muted-foreground">{unenriched > 0 ? `${unenriched} unenriched` : "all enriched"}</span>
+                  <Badge variant="secondary">{item.enriched}/{item.count}</Badge>
+                </button>
+              );
+            })}
+          </div>
           <DialogFooter className="flex flex-col sm:flex-row gap-2">
             <Button
               variant="outline"
               onClick={() => {
-                enrichMutation.mutate(50);
+                enrichMutation.mutate({ limit: 50, types: Array.from(enrichTypes) });
               }}
-              disabled={enrichMutation.isPending}
+              disabled={enrichTypes.size === 0 || enrichMutation.isPending}
               data-testid="button-enrich-test-50"
             >
               {enrichMutation.isPending ? (
@@ -1300,9 +1344,9 @@ export default function Dashboard() {
             </Button>
             <Button
               onClick={() => {
-                enrichMutation.mutate(undefined);
+                enrichMutation.mutate({ types: Array.from(enrichTypes) });
               }}
-              disabled={enrichMutation.isPending}
+              disabled={enrichTypes.size === 0 || enrichMutation.isPending}
               data-testid="button-enrich-all"
             >
               {enrichMutation.isPending ? (
@@ -1310,7 +1354,7 @@ export default function Dashboard() {
               ) : (
                 <Zap className="w-4 h-4 mr-2" />
               )}
-              Enrich All
+              Enrich {enrichTypes.size === 2 ? "All" : Array.from(enrichTypes).join(", ")}
             </Button>
           </DialogFooter>
         </DialogContent>
