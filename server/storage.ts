@@ -67,6 +67,7 @@ export interface IStorage {
   getSpeakersByCompany(company: string): Promise<{ name: string; title?: string; company?: string; imageUrl?: string; bio?: string; speakerType?: string; entityId?: number; profileUrl?: string }[]>;
   getSpeakerEnrichment(speakerName: string, speakerCompany?: string): Promise<SpeakerEnrichment | null>;
   getCompanyEnrichments(company: string): Promise<SpeakerEnrichment[]>;
+  getAllSpeakerEnrichments(): Promise<SpeakerEnrichment[]>;
   saveSpeakerEnrichment(enrichment: InsertSpeakerEnrichment): Promise<SpeakerEnrichment>;
 
   searchEvents(params: {
@@ -452,6 +453,10 @@ export class DatabaseStorage implements IStorage {
       .where(and(...conditions))
       .limit(1);
     return result || null;
+  }
+
+  async getAllSpeakerEnrichments(): Promise<SpeakerEnrichment[]> {
+    return db.select().from(speakerEnrichments);
   }
 
   async saveSpeakerEnrichment(enrichment: InsertSpeakerEnrichment): Promise<SpeakerEnrichment> {

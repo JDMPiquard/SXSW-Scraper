@@ -1,3 +1,4 @@
+import express from "express";
 import type { Express } from "express";
 import { createServer, type Server } from "http";
 import { storage } from "./storage";
@@ -604,6 +605,56 @@ export async function registerRoutes(
       runAutoEnrich({ limit, types }).catch((err) => {
         console.error("Auto-enrichment failed:", err.message);
       });
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  app.get("/api/enrichments/export", async (_req, res) => {
+    try {
+      const enrichments = await storage.getAllSpeakerEnrichments();
+      res.setHeader("Content-Type", "application/json");
+      res.setHeader("Content-Disposition", `attachment; filename="enrichments-export-${new Date().toISOString().slice(0, 10)}.json"`);
+      res.json({ count: enrichments.length, exportedAt: new Date().toISOString(), enrichments });
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  app.post("/api/enrichments/import", express.json({ limit: "50mb" }), async (req, res) => {
+    try {
+      const { enrichments } = req.body;
+      if (!Array.isArray(enrichments)) {
+        return res.status(400).json({ message: "Request body must contain an 'enrichments' array" });
+      }
+      let imported = 0;
+      let skipped = 0;
+      let errors = 0;
+      for (const e of enrichments) {
+        try {
+          const existing = await storage.getSpeakerEnrichment(e.speaker_name || e.speakerName, e.speaker_company || e.speakerCompany || undefined);
+          if (existing) {
+            skipped++;
+            continue;
+          }
+          await storage.saveSpeakerEnrichment({
+            speakerName: e.speaker_name || e.speakerName,
+            speakerCompany: e.speaker_company || e.speakerCompany || null,
+            summary: e.summary || null,
+            companySummary: e.company_summary || e.companySummary || null,
+            citations: e.citations || [],
+            personLocation: e.person_location || e.personLocation || null,
+            companyLocation: e.company_location || e.companyLocation || null,
+            keyInterests: e.key_interests || e.keyInterests || null,
+            linkedinUrl: e.linkedin_url || e.linkedinUrl || null,
+            companyWebsite: e.company_website || e.companyWebsite || null,
+          });
+          imported++;
+        } catch (err: any) {
+          errors++;
+        }
+      }
+      res.json({ message: `Import complete: ${imported} imported, ${skipped} skipped (already exist), ${errors} errors`, imported, skipped, errors });
     } catch (err: any) {
       res.status(500).json({ message: err.message });
     }
