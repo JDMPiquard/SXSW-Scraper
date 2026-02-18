@@ -1,6 +1,6 @@
 import { useState, useCallback, useMemo } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
-import { apiRequest } from "@/lib/queryClient";
+import { apiRequest, queryClient } from "@/lib/queryClient";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -18,6 +18,8 @@ import {
   X,
   Filter,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   Tag,
 } from "lucide-react";
 import { Link } from "wouter";
@@ -44,9 +46,18 @@ interface SearchResponse {
   results: EnrichedResult[];
 }
 
+interface PaginatedEventsResponse {
+  events: SxswEvent[];
+  total: number;
+  page: number;
+  limit: number;
+  totalPages: number;
+}
+
 const INITIAL_MAX = 20;
 const LOAD_MORE_INCREMENT = 20;
 const FAVORITES_KEY = "sxsw-favorites";
+const EVENTS_PER_PAGE = 20;
 
 function useFavorites() {
   const [favorites, setFavorites] = useState<Set<string>>(() => {
@@ -322,11 +333,39 @@ export default function Home() {
   const [currentMax, setCurrentMax] = useState(INITIAL_MAX);
   const [lastQuery, setLastQuery] = useState("");
   const [isLoadingMore, setIsLoadingMore] = useState(false);
+  const [eventsPage, setEventsPage] = useState(1);
   const dialogState = useDialogState();
   const { favorites, toggle, isFavorite } = useFavorites();
 
-  const eventsQuery = useQuery<SxswEvent[]>({
-    queryKey: ["/api/events"],
+  const sourceParam = filterSource === "official" ? "SXSW" : filterSource === "unofficial" ? "UNOFFICIAL" : undefined;
+
+  const eventsQuery = useQuery<PaginatedEventsResponse>({
+    queryKey: ["/api/events", { page: eventsPage, limit: EVENTS_PER_PAGE, track: filterTrack, eventType: filterType, source: sourceParam, startDate: dateFilters.startDate || undefined, endDate: dateFilters.endDate || undefined }],
+    queryFn: async () => {
+      const params = new URLSearchParams();
+      params.set("page", String(eventsPage));
+      params.set("limit", String(EVENTS_PER_PAGE));
+      if (filterTrack) params.set("track", filterTrack);
+      if (filterType) params.set("eventType", filterType);
+      if (sourceParam) params.set("source", sourceParam);
+      if (dateFilters.startDate) params.set("startDate", dateFilters.startDate);
+      if (dateFilters.endDate) params.set("endDate", dateFilters.endDate);
+      const res = await fetch(`/api/events?${params.toString()}`);
+      if (!res.ok) throw new Error("Failed to fetch events");
+      return res.json();
+    },
+  });
+
+  const favoriteIds = useMemo(() => Array.from(favorites), [favorites]);
+
+  const favoritesQuery = useQuery<SxswEvent[]>({
+    queryKey: ["/api/events/batch", favoriteIds],
+    queryFn: async () => {
+      if (favoriteIds.length === 0) return [];
+      const res = await apiRequest("POST", "/api/events/batch", { eventIds: favoriteIds });
+      return res.json();
+    },
+    enabled: favoriteIds.length > 0,
   });
 
   const tracksQuery = useQuery<{ track: string; eventCount: number }[]>({
@@ -383,30 +422,21 @@ export default function Home() {
     if (e.key === "Enter") handleSearch();
   };
 
-  const events = eventsQuery.data || [];
+  const paginatedData = eventsQuery.data;
+  const events = paginatedData?.events || [];
+  const totalEvents = paginatedData?.total || 0;
+  const totalPages = paginatedData?.totalPages || 1;
   const tracks = tracksQuery.data || [];
   const eventTypes = eventTypesQuery.data || [];
 
-  const filteredEvents = useMemo(() => {
-    return events.filter((e) => {
-      if (filterSource === "official" && e.source === "UNOFFICIAL") return false;
-      if (filterSource === "unofficial" && e.source !== "UNOFFICIAL") return false;
-      if (filterTrack && !e.tracks?.includes(filterTrack)) return false;
-      if (filterType && e.eventType !== filterType) return false;
-      return true;
-    });
-  }, [events, filterSource, filterTrack, filterType]);
-
-  const favoriteEvents = useMemo(() => {
-    return events.filter((e) => favorites.has(e.eventId));
-  }, [events, favorites]);
+  const favoriteEvents = favoritesQuery.data || [];
 
   const aiEventResults = useMemo(() => {
     return aiResults.filter((r) => r.type === "event" && r.data).map((r) => r.data as SxswEvent);
   }, [aiResults]);
 
   const showAiResults = hasSearched && searchInput.trim().length > 0;
-  const displayEvents = showAiResults ? aiEventResults : filteredEvents;
+  const displayEvents = showAiResults ? aiEventResults : events;
 
   const hasActiveFilters = filterTrack || filterType || filterSource || dateFilters.startDate || dateFilters.endDate;
 
@@ -415,6 +445,7 @@ export default function Home() {
     setFilterType(null);
     setFilterSource(null);
     setDateFilters(emptyFilters);
+    setEventsPage(1);
   };
 
   const clearSearch = () => {
@@ -511,7 +542,7 @@ export default function Home() {
                 <Button
                   size="sm"
                   variant={filterSource === null ? "default" : "outline"}
-                  onClick={() => setFilterSource(null)}
+                  onClick={() => { setFilterSource(null); setEventsPage(1); }}
                   data-testid="button-filter-all"
                 >
                   All
@@ -519,7 +550,7 @@ export default function Home() {
                 <Button
                   size="sm"
                   variant={filterSource === "official" ? "default" : "outline"}
-                  onClick={() => setFilterSource("official")}
+                  onClick={() => { setFilterSource("official"); setEventsPage(1); }}
                   data-testid="button-filter-official"
                 >
                   Official
@@ -527,7 +558,7 @@ export default function Home() {
                 <Button
                   size="sm"
                   variant={filterSource === "unofficial" ? "default" : "outline"}
-                  onClick={() => setFilterSource("unofficial")}
+                  onClick={() => { setFilterSource("unofficial"); setEventsPage(1); }}
                   data-testid="button-filter-unofficial"
                 >
                   Unofficial
@@ -542,7 +573,7 @@ export default function Home() {
                   <Button
                     size="sm"
                     variant={filterTrack === null ? "default" : "outline"}
-                    onClick={() => setFilterTrack(null)}
+                    onClick={() => { setFilterTrack(null); setEventsPage(1); }}
                     data-testid="button-track-all"
                   >
                     All
@@ -552,7 +583,7 @@ export default function Home() {
                       key={t.track}
                       size="sm"
                       variant={filterTrack === t.track ? "default" : "outline"}
-                      onClick={() => setFilterTrack(filterTrack === t.track ? null : t.track)}
+                      onClick={() => { setFilterTrack(filterTrack === t.track ? null : t.track); setEventsPage(1); }}
                       data-testid={`button-track-${t.track}`}
                     >
                       {t.track}
@@ -569,7 +600,7 @@ export default function Home() {
                   <Button
                     size="sm"
                     variant={filterType === null ? "default" : "outline"}
-                    onClick={() => setFilterType(null)}
+                    onClick={() => { setFilterType(null); setEventsPage(1); }}
                     data-testid="button-type-all"
                   >
                     All
@@ -579,7 +610,7 @@ export default function Home() {
                       key={t.eventType}
                       size="sm"
                       variant={filterType === t.eventType ? "default" : "outline"}
-                      onClick={() => setFilterType(filterType === t.eventType ? null : t.eventType)}
+                      onClick={() => { setFilterType(filterType === t.eventType ? null : t.eventType); setEventsPage(1); }}
                       data-testid={`button-type-${t.eventType}`}
                     >
                       {t.eventType}
@@ -595,7 +626,7 @@ export default function Home() {
                 <Input
                   type="date"
                   value={dateFilters.startDate}
-                  onChange={(e) => setDateFilters((f) => ({ ...f, startDate: e.target.value }))}
+                  onChange={(e) => { setDateFilters((f) => ({ ...f, startDate: e.target.value })); setEventsPage(1); }}
                   data-testid="input-filter-start-date"
                 />
               </div>
@@ -604,7 +635,7 @@ export default function Home() {
                 <Input
                   type="date"
                   value={dateFilters.endDate}
-                  onChange={(e) => setDateFilters((f) => ({ ...f, endDate: e.target.value }))}
+                  onChange={(e) => { setDateFilters((f) => ({ ...f, endDate: e.target.value })); setEventsPage(1); }}
                   data-testid="input-filter-end-date"
                 />
               </div>
@@ -618,7 +649,7 @@ export default function Home() {
             {filterSource && (
               <Badge variant="secondary" className="gap-1">
                 {filterSource}
-                <button onClick={() => setFilterSource(null)} data-testid="button-remove-source-filter">
+                <button onClick={() => { setFilterSource(null); setEventsPage(1); }} data-testid="button-remove-source-filter">
                   <X className="w-3 h-3" />
                 </button>
               </Badge>
@@ -627,7 +658,7 @@ export default function Home() {
               <Badge variant="secondary" className="gap-1">
                 <Tag className="w-3 h-3" />
                 {filterTrack}
-                <button onClick={() => setFilterTrack(null)} data-testid="button-remove-track-filter">
+                <button onClick={() => { setFilterTrack(null); setEventsPage(1); }} data-testid="button-remove-track-filter">
                   <X className="w-3 h-3" />
                 </button>
               </Badge>
@@ -635,7 +666,7 @@ export default function Home() {
             {filterType && (
               <Badge variant="secondary" className="gap-1">
                 {filterType}
-                <button onClick={() => setFilterType(null)} data-testid="button-remove-type-filter">
+                <button onClick={() => { setFilterType(null); setEventsPage(1); }} data-testid="button-remove-type-filter">
                   <X className="w-3 h-3" />
                 </button>
               </Badge>
@@ -658,8 +689,8 @@ export default function Home() {
             <TabsTrigger value="saved" data-testid="tab-saved">
               <Heart className="w-3.5 h-3.5 mr-1.5" />
               Saved
-              {favoriteEvents.length > 0 && (
-                <span className="ml-1.5 text-xs tabular-nums">({favoriteEvents.length})</span>
+              {favoriteIds.length > 0 && (
+                <span className="ml-1.5 text-xs tabular-nums">({favoriteIds.length})</span>
               )}
             </TabsTrigger>
             <TabsTrigger value="calendar" data-testid="tab-calendar">
@@ -690,7 +721,7 @@ export default function Home() {
                   <p className="text-sm text-muted-foreground" data-testid="text-results-count">
                     {showAiResults
                       ? `${displayEvents.length} AI result${displayEvents.length !== 1 ? "s" : ""}`
-                      : `${displayEvents.length} event${displayEvents.length !== 1 ? "s" : ""}`}
+                      : `${totalEvents} event${totalEvents !== 1 ? "s" : ""}${totalPages > 1 ? ` \u00b7 Page ${eventsPage} of ${totalPages}` : ""}`}
                   </p>
                   {showAiResults && (
                     <Button variant="ghost" size="sm" onClick={clearSearch} data-testid="button-clear-ai-results">
@@ -706,7 +737,7 @@ export default function Home() {
                     <p className="text-sm">
                       {showAiResults
                         ? "No results found. Try a different search."
-                        : events.length === 0
+                        : totalEvents === 0 && !hasActiveFilters
                         ? "No events loaded yet. Check back soon!"
                         : "No events match your filters."}
                     </p>
@@ -761,6 +792,34 @@ export default function Home() {
                         <ChevronDown className="w-4 h-4 mr-1" />
                       )}
                       {isLoadingMore && searchMutation.isPending ? "Loading..." : "Load more"}
+                    </Button>
+                  </div>
+                )}
+
+                {!showAiResults && totalPages > 1 && (
+                  <div className="flex items-center justify-center gap-2 pt-6">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setEventsPage((p) => Math.max(1, p - 1))}
+                      disabled={eventsPage <= 1 || eventsQuery.isFetching}
+                      data-testid="button-prev-page"
+                    >
+                      <ChevronLeft className="w-4 h-4 mr-1" />
+                      Previous
+                    </Button>
+                    <span className="text-sm text-muted-foreground tabular-nums" data-testid="text-page-info">
+                      {eventsPage} / {totalPages}
+                    </span>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setEventsPage((p) => Math.min(totalPages, p + 1))}
+                      disabled={eventsPage >= totalPages || eventsQuery.isFetching}
+                      data-testid="button-next-page"
+                    >
+                      Next
+                      <ChevronRight className="w-4 h-4 ml-1" />
                     </Button>
                   </div>
                 )}

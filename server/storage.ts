@@ -36,6 +36,7 @@ export interface IStorage {
   getAllEvents(): Promise<SxswEvent[]>;
   getEventById(id: string): Promise<SxswEvent | undefined>;
   getEventByEventId(eventId: string): Promise<SxswEvent | undefined>;
+  getEventsByEventIds(eventIds: string[]): Promise<SxswEvent[]>;
   upsertEvent(event: InsertSxswEvent): Promise<SxswEvent>;
   getEventStats(): Promise<{
     totalEvents: number;
@@ -168,6 +169,15 @@ export class DatabaseStorage implements IStorage {
       .from(sxswEvents)
       .where(eq(sxswEvents.eventId, eventId));
     return event;
+  }
+
+  async getEventsByEventIds(eventIds: string[]): Promise<SxswEvent[]> {
+    if (eventIds.length === 0) return [];
+    return db
+      .select()
+      .from(sxswEvents)
+      .where(sql`${sxswEvents.eventId} = ANY(${eventIds})`)
+      .orderBy(sxswEvents.date, sxswEvents.startTime);
   }
 
   async upsertEvent(event: InsertSxswEvent): Promise<SxswEvent> {

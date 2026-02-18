@@ -83,11 +83,41 @@ export async function registerRoutes(
     }
   });
 
-  app.get("/api/events", async (_req, res) => {
+  app.get("/api/events", async (req, res) => {
     try {
-      const events = await storage.getAllEvents();
-      const enrichedEvents = await Promise.all(events.map(enrichEventSpeakers));
-      res.json(enrichedEvents);
+      const page = req.query.page ? parseInt(req.query.page as string, 10) : undefined;
+      const limit = req.query.limit ? parseInt(req.query.limit as string, 10) : undefined;
+      const search = req.query.search as string | undefined;
+      const track = req.query.track as string | undefined;
+      const tag = req.query.tag as string | undefined;
+      const source = req.query.source as string | undefined;
+      const eventType = req.query.eventType as string | undefined;
+      const venue = req.query.venue as string | undefined;
+      const date = req.query.date as string | undefined;
+      const startDate = req.query.startDate as string | undefined;
+      const endDate = req.query.endDate as string | undefined;
+
+      const hasPagination = page !== undefined || limit !== undefined || search || track || tag || source || eventType || venue || date || startDate || endDate;
+
+      if (hasPagination) {
+        const result = await storage.searchEvents({
+          search, track, tag, source, eventType, venue, date, startDate, endDate,
+          page: page || 1,
+          limit: limit || 20,
+        });
+        const enrichedEvents = await Promise.all(result.events.map(enrichEventSpeakers));
+        res.json({
+          events: enrichedEvents,
+          total: result.total,
+          page: result.page,
+          limit: result.limit,
+          totalPages: result.totalPages,
+        });
+      } else {
+        const events = await storage.getAllEvents();
+        const enrichedEvents = await Promise.all(events.map(enrichEventSpeakers));
+        res.json(enrichedEvents);
+      }
     } catch (err: any) {
       res.status(500).json({ message: err.message });
     }
@@ -101,6 +131,20 @@ export async function registerRoutes(
       }
       const enriched = await enrichEventSpeakers(event);
       res.json(enriched);
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  app.post("/api/events/batch", async (req, res) => {
+    try {
+      const { eventIds } = req.body;
+      if (!Array.isArray(eventIds)) {
+        return res.status(400).json({ message: "eventIds array is required" });
+      }
+      const events = await storage.getEventsByEventIds(eventIds.slice(0, 200));
+      const enrichedEvents = await Promise.all(events.map(enrichEventSpeakers));
+      res.json(enrichedEvents);
     } catch (err: any) {
       res.status(500).json({ message: err.message });
     }

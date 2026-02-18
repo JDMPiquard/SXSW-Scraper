@@ -23,6 +23,7 @@ import {
   CheckCircle2,
   Loader2,
   ChevronRight,
+  ChevronLeft,
   X,
   Sparkles,
   Building2,
@@ -317,12 +318,23 @@ function BrowseDialog({
   );
 }
 
+interface PaginatedEventsResponse {
+  events: SxswEvent[];
+  total: number;
+  page: number;
+  limit: number;
+  totalPages: number;
+}
+
+const DASHBOARD_PAGE_SIZE = 50;
+
 export default function Dashboard() {
   const { toast } = useToast();
   const [searchQuery, setSearchQuery] = useState("");
   const [filterTrack, setFilterTrack] = useState<string | null>(null);
   const [filterType, setFilterType] = useState<string | null>(null);
   const [filterSource, setFilterSource] = useState<string | null>(null);
+  const [eventsPage, setEventsPage] = useState(1);
   const dialogState = useDialogState();
 
   const [qdrantQuery, setQdrantQuery] = useState("");
@@ -343,9 +355,23 @@ export default function Dashboard() {
     },
   });
 
-  const eventsQuery = useQuery<SxswEvent[]>({
-    queryKey: ["/api/events"],
-    refetchInterval: 5000,
+  const sourceParam = filterSource === "official" ? "SXSW" : filterSource === "unofficial" ? "UNOFFICIAL" : undefined;
+
+  const eventsQuery = useQuery<PaginatedEventsResponse>({
+    queryKey: ["/api/events", { page: eventsPage, limit: DASHBOARD_PAGE_SIZE, search: searchQuery || undefined, track: filterTrack, eventType: filterType, source: sourceParam }],
+    queryFn: async () => {
+      const params = new URLSearchParams();
+      params.set("page", String(eventsPage));
+      params.set("limit", String(DASHBOARD_PAGE_SIZE));
+      if (searchQuery) params.set("search", searchQuery);
+      if (filterTrack) params.set("track", filterTrack);
+      if (filterType) params.set("eventType", filterType);
+      if (sourceParam) params.set("source", sourceParam);
+      const res = await fetch(`/api/events?${params.toString()}`);
+      if (!res.ok) throw new Error("Failed to fetch events");
+      return res.json();
+    },
+    refetchInterval: 10000,
   });
 
   const statsQuery = useQuery<{
@@ -603,13 +629,15 @@ export default function Dashboard() {
 
   useEffect(() => {
     const interval = setInterval(() => {
-      queryClient.invalidateQueries({ queryKey: ["/api/events"] });
       queryClient.invalidateQueries({ queryKey: ["/api/stats"] });
     }, 5000);
     return () => clearInterval(interval);
   }, []);
 
-  const events = eventsQuery.data || [];
+  const paginatedData = eventsQuery.data;
+  const events = paginatedData?.events || [];
+  const totalEvents = paginatedData?.total || 0;
+  const totalPages = paginatedData?.totalPages || 1;
   const stats = statsQuery.data;
   const r2Status = r2StatusQuery.data;
   const qdrantStatus = qdrantStatusQuery.data;
@@ -669,24 +697,7 @@ export default function Dashboard() {
   }, [isR2Syncing]);
   const isRunning = job?.status === "running" || job?.status === "scraping_details" || job?.status === "running_unofficial" || job?.status === "enriching";
 
-  const filteredEvents = events.filter((e) => {
-    if (filterSource === "official" && e.source === "UNOFFICIAL") return false;
-    if (filterSource === "unofficial" && e.source !== "UNOFFICIAL") return false;
-    if (filterTrack && !e.tracks?.includes(filterTrack)) return false;
-    if (filterType && e.eventType !== filterType) return false;
-    if (!searchQuery) return true;
-    const q = searchQuery.toLowerCase();
-    return (
-      e.title.toLowerCase().includes(q) ||
-      e.description?.toLowerCase().includes(q) ||
-      e.venue?.toLowerCase().includes(q) ||
-      e.venueBuilding?.toLowerCase().includes(q) ||
-      e.eventType?.toLowerCase().includes(q) ||
-      e.tags?.some((t) => t.toLowerCase().includes(q)) ||
-      e.tracks?.some((t) => t.toLowerCase().includes(q)) ||
-      e.speakers?.some((s) => s.name.toLowerCase().includes(q))
-    );
-  });
+  const filteredEvents = events;
 
   const progress = job && job.totalEvents
     ? Math.round((job.scrapedEvents! / job.totalEvents) * 100)
@@ -1203,14 +1214,14 @@ export default function Dashboard() {
               <h2 className="text-lg font-semibold">
                 Events{" "}
                 <span className="text-muted-foreground font-normal text-base">
-                  ({filteredEvents.length})
+                  ({totalEvents})
                 </span>
               </h2>
               <div className="flex items-center gap-1">
                 <Button
                   size="sm"
                   variant={filterSource === null ? "default" : "outline"}
-                  onClick={() => setFilterSource(null)}
+                  onClick={() => { setFilterSource(null); setEventsPage(1); }}
                   data-testid="button-filter-all"
                 >
                   All
@@ -1218,7 +1229,7 @@ export default function Dashboard() {
                 <Button
                   size="sm"
                   variant={filterSource === "official" ? "default" : "outline"}
-                  onClick={() => setFilterSource("official")}
+                  onClick={() => { setFilterSource("official"); setEventsPage(1); }}
                   data-testid="button-filter-official"
                 >
                   Official
@@ -1226,7 +1237,7 @@ export default function Dashboard() {
                 <Button
                   size="sm"
                   variant={filterSource === "unofficial" ? "default" : "outline"}
-                  onClick={() => setFilterSource("unofficial")}
+                  onClick={() => { setFilterSource("unofficial"); setEventsPage(1); }}
                   data-testid="button-filter-unofficial"
                 >
                   Unofficial
@@ -1236,7 +1247,7 @@ export default function Dashboard() {
                 <Badge variant="default" className="gap-1" data-testid="badge-filter-track">
                   <Tag className="w-3 h-3" />
                   {filterTrack}
-                  <button onClick={() => setFilterTrack(null)} data-testid="button-clear-track-filter">
+                  <button onClick={() => { setFilterTrack(null); setEventsPage(1); }} data-testid="button-clear-track-filter">
                     <X className="w-3 h-3" />
                   </button>
                 </Badge>
@@ -1245,7 +1256,7 @@ export default function Dashboard() {
                 <Badge variant="default" className="gap-1" data-testid="badge-filter-type">
                   <Calendar className="w-3 h-3" />
                   {filterType}
-                  <button onClick={() => setFilterType(null)} data-testid="button-clear-type-filter">
+                  <button onClick={() => { setFilterType(null); setEventsPage(1); }} data-testid="button-clear-type-filter">
                     <X className="w-3 h-3" />
                   </button>
                 </Badge>
@@ -1256,13 +1267,13 @@ export default function Dashboard() {
               <Input
                 placeholder="Search events..."
                 value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
+                onChange={(e) => { setSearchQuery(e.target.value); setEventsPage(1); }}
                 className="pl-9"
                 data-testid="input-search-events"
               />
               {searchQuery && (
                 <button
-                  onClick={() => setSearchQuery("")}
+                  onClick={() => { setSearchQuery(""); setEventsPage(1); }}
                   className="absolute right-3 top-1/2 -translate-y-1/2"
                   data-testid="button-clear-search"
                 >
@@ -1278,7 +1289,7 @@ export default function Dashboard() {
             </div>
           ) : filteredEvents.length === 0 ? (
             <Card className="flex flex-col items-center justify-center py-16 px-4 text-center">
-              {events.length === 0 ? (
+              {totalEvents === 0 && !searchQuery && !filterTrack && !filterType && !filterSource ? (
                 <>
                   <Database className="w-12 h-12 text-muted-foreground mb-4" />
                   <h3 className="text-base font-medium mb-1">No events yet</h3>
@@ -1298,6 +1309,7 @@ export default function Dashboard() {
               )}
             </Card>
           ) : (
+            <>
             <ScrollArea className="h-[calc(100vh-420px)]">
               <div className="space-y-2">
                 {filteredEvents.map((event) => {
@@ -1381,6 +1393,35 @@ export default function Dashboard() {
                 })}
               </div>
             </ScrollArea>
+
+            {totalPages > 1 && (
+              <div className="flex items-center justify-center gap-2 pt-4">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setEventsPage((p) => Math.max(1, p - 1))}
+                  disabled={eventsPage <= 1 || eventsQuery.isFetching}
+                  data-testid="button-prev-page"
+                >
+                  <ChevronLeft className="w-4 h-4 mr-1" />
+                  Previous
+                </Button>
+                <span className="text-sm text-muted-foreground tabular-nums" data-testid="text-page-info">
+                  Page {eventsPage} of {totalPages}
+                </span>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setEventsPage((p) => Math.min(totalPages, p + 1))}
+                  disabled={eventsPage >= totalPages || eventsQuery.isFetching}
+                  data-testid="button-next-page"
+                >
+                  Next
+                  <ChevronRight className="w-4 h-4 ml-1" />
+                </Button>
+              </div>
+            )}
+            </>
           )}
         </div>
       </main>
