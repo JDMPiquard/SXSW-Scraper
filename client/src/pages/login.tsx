@@ -1,11 +1,14 @@
 import { useState } from "react";
 import { useAuth } from "@/lib/auth";
+import { getStytchClient } from "@/lib/stytch";
 import { useLocation } from "wouter";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Separator } from "@/components/ui/separator";
 import { Mail, ArrowLeft, CheckCircle2 } from "lucide-react";
+import { SiGoogle } from "react-icons/si";
 import { useToast } from "@/hooks/use-toast";
 
 export default function Login() {
@@ -41,6 +44,23 @@ export default function Login() {
     }
   };
 
+  const handleGoogleLogin = () => {
+    const stytch = getStytchClient();
+    if (!stytch) {
+      toast({
+        title: "Error",
+        description: "Authentication service is not configured",
+        variant: "destructive",
+      });
+      return;
+    }
+    const redirectUrl = `${window.location.origin}/authenticate`;
+    stytch.oauth.google.start({
+      login_redirect_url: redirectUrl,
+      signup_redirect_url: redirectUrl,
+    });
+  };
+
   return (
     <div className="min-h-screen flex items-center justify-center bg-background p-4">
       <div className="w-full max-w-md space-y-4">
@@ -57,7 +77,7 @@ export default function Login() {
           <CardHeader>
             <CardTitle data-testid="text-login-title">Sign In</CardTitle>
             <CardDescription>
-              Enter your email to receive a secure login link
+              Choose how you'd like to sign in
             </CardDescription>
           </CardHeader>
           <CardContent>
@@ -82,33 +102,51 @@ export default function Login() {
                 </Button>
               </div>
             ) : (
-              <form onSubmit={handleSubmit} className="space-y-4">
-                <div className="space-y-2">
-                  <Label htmlFor="email">Email address</Label>
-                  <div className="relative">
-                    <Mail className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-                    <Input
-                      id="email"
-                      type="email"
-                      placeholder="you@example.com"
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      className="pl-10"
-                      required
-                      autoFocus
-                      data-testid="input-email"
-                    />
-                  </div>
-                </div>
+              <div className="space-y-4">
                 <Button
-                  type="submit"
+                  variant="outline"
                   className="w-full"
-                  disabled={isSending || !email.trim()}
-                  data-testid="button-send-magic-link"
+                  onClick={handleGoogleLogin}
+                  data-testid="button-google-login"
                 >
-                  {isSending ? "Sending..." : "Send login link"}
+                  <SiGoogle className="mr-2 h-4 w-4" />
+                  Continue with Google
                 </Button>
-              </form>
+
+                <div className="relative">
+                  <Separator />
+                  <span className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 bg-card px-3 text-xs text-muted-foreground">
+                    or
+                  </span>
+                </div>
+
+                <form onSubmit={handleSubmit} className="space-y-4">
+                  <div className="space-y-2">
+                    <Label htmlFor="email">Email address</Label>
+                    <div className="relative">
+                      <Mail className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+                      <Input
+                        id="email"
+                        type="email"
+                        placeholder="you@example.com"
+                        value={email}
+                        onChange={(e) => setEmail(e.target.value)}
+                        className="pl-10"
+                        required
+                        data-testid="input-email"
+                      />
+                    </div>
+                  </div>
+                  <Button
+                    type="submit"
+                    className="w-full"
+                    disabled={isSending || !email.trim()}
+                    data-testid="button-send-magic-link"
+                  >
+                    {isSending ? "Sending..." : "Send login link"}
+                  </Button>
+                </form>
+              </div>
             )}
           </CardContent>
         </Card>
