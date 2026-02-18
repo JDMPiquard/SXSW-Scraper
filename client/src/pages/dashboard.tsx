@@ -471,16 +471,39 @@ export default function Dashboard() {
     },
   });
 
+  const [qdrantSyncModalOpen, setQdrantSyncModalOpen] = useState(false);
+  const [qdrantSyncTypes, setQdrantSyncTypes] = useState<Set<string>>(new Set(["events", "speakers", "companies"]));
+
   const qdrantUploadMutation = useMutation({
-    mutationFn: async () => {
-      const res = await apiRequest("POST", "/api/qdrant/upload-all");
+    mutationFn: async (types: Set<string>) => {
+      const hasAll = types.has("events") && types.has("speakers") && types.has("companies");
+      let endpoint = "/api/qdrant/upload-all-entities";
+      if (hasAll) {
+        endpoint = "/api/qdrant/upload-all-entities";
+      } else if (types.size === 1 && types.has("events")) {
+        endpoint = "/api/qdrant/upload-all";
+      } else if (types.size === 1 && types.has("speakers")) {
+        endpoint = "/api/qdrant/upload-people";
+      } else if (types.size === 1 && types.has("companies")) {
+        endpoint = "/api/qdrant/upload-companies";
+      } else {
+        const calls: Promise<Response>[] = [];
+        if (types.has("events")) calls.push(apiRequest("POST", "/api/qdrant/upload-all"));
+        if (types.has("speakers")) calls.push(apiRequest("POST", "/api/qdrant/upload-people"));
+        if (types.has("companies")) calls.push(apiRequest("POST", "/api/qdrant/upload-companies"));
+        await Promise.all(calls);
+        return { message: "Sync started", running: true };
+      }
+      const res = await apiRequest("POST", endpoint);
       return (await res.json()) as { message: string; running: boolean };
     },
     onSuccess: () => {
+      const labels = Array.from(qdrantSyncTypes).join(", ");
       toast({
         title: "Qdrant Sync Started",
-        description: "Vectorization is running in the background.",
+        description: `Syncing ${labels} in the background.`,
       });
+      setQdrantSyncModalOpen(false);
       queryClient.invalidateQueries({ queryKey: ["/api/qdrant/progress"] });
     },
     onError: (err: Error) => {
@@ -726,7 +749,7 @@ export default function Dashboard() {
               ) : (
                 <Button
                   variant="outline"
-                  onClick={() => qdrantUploadMutation.mutate()}
+                  onClick={() => setQdrantSyncModalOpen(true)}
                   disabled={
                     isRunning ||
                     qdrantUploadMutation.isPending ||
@@ -1288,6 +1311,78 @@ export default function Dashboard() {
                 <Zap className="w-4 h-4 mr-2" />
               )}
               Enrich All
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={qdrantSyncModalOpen} onOpenChange={setQdrantSyncModalOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle data-testid="qdrant-sync-modal-title">Sync to Qdrant</DialogTitle>
+            <DialogDescription>
+              Select which data types to vectorize and upload to Qdrant for AI search.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-2 py-2">
+            {([
+              { key: "events", label: "Events", icon: Calendar, count: stats?.totalEvents || 0 },
+              { key: "speakers", label: "Speakers", icon: Users, count: stats?.uniquePresenters || 0 },
+              { key: "companies", label: "Companies", icon: Building2, count: stats?.uniqueCompanies || 0 },
+            ] as const).map((item) => {
+              const selected = qdrantSyncTypes.has(item.key);
+              return (
+                <button
+                  key={item.key}
+                  onClick={() => {
+                    setQdrantSyncTypes((prev) => {
+                      const next = new Set(prev);
+                      if (next.has(item.key)) {
+                        next.delete(item.key);
+                      } else {
+                        next.add(item.key);
+                      }
+                      return next;
+                    });
+                  }}
+                  className={`w-full flex items-center gap-3 px-4 py-3 rounded-md border transition-colors ${
+                    selected
+                      ? "border-primary bg-primary/5"
+                      : "border-border"
+                  }`}
+                  data-testid={`toggle-qdrant-sync-${item.key}`}
+                >
+                  <div className={`w-5 h-5 rounded border flex items-center justify-center transition-colors ${
+                    selected ? "bg-primary border-primary" : "border-muted-foreground/30"
+                  }`}>
+                    {selected && <CheckCircle2 className="w-4 h-4 text-primary-foreground" />}
+                  </div>
+                  <item.icon className="w-4 h-4 text-muted-foreground" />
+                  <span className="text-sm font-medium flex-1 text-left">{item.label}</span>
+                  <Badge variant="secondary">{item.count}</Badge>
+                </button>
+              );
+            })}
+          </div>
+          <DialogFooter>
+            <Button
+              variant="outline"
+              onClick={() => setQdrantSyncModalOpen(false)}
+              data-testid="button-qdrant-sync-cancel"
+            >
+              Cancel
+            </Button>
+            <Button
+              onClick={() => qdrantUploadMutation.mutate(new Set(qdrantSyncTypes))}
+              disabled={qdrantSyncTypes.size === 0 || qdrantUploadMutation.isPending}
+              data-testid="button-qdrant-sync-confirm"
+            >
+              {qdrantUploadMutation.isPending ? (
+                <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+              ) : (
+                <Database className="w-4 h-4 mr-2" />
+              )}
+              Sync {qdrantSyncTypes.size === 3 ? "All" : `${qdrantSyncTypes.size} type${qdrantSyncTypes.size !== 1 ? "s" : ""}`}
             </Button>
           </DialogFooter>
         </DialogContent>
