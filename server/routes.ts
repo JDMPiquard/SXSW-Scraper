@@ -627,35 +627,29 @@ export async function registerRoutes(
       if (!Array.isArray(enrichments)) {
         return res.status(400).json({ message: "Request body must contain an 'enrichments' array" });
       }
-      let imported = 0;
-      let skipped = 0;
-      let errors = 0;
-      for (const e of enrichments) {
-        try {
-          const existing = await storage.getSpeakerEnrichment(e.speaker_name || e.speakerName, e.speaker_company || e.speakerCompany || undefined);
-          if (existing) {
-            skipped++;
-            continue;
-          }
-          await storage.saveSpeakerEnrichment({
-            speakerName: e.speaker_name || e.speakerName,
-            speakerCompany: e.speaker_company || e.speakerCompany || null,
-            summary: e.summary || null,
-            companySummary: e.company_summary || e.companySummary || null,
-            citations: e.citations || [],
-            personLocation: e.person_location || e.personLocation || null,
-            companyLocation: e.company_location || e.companyLocation || null,
-            keyInterests: e.key_interests || e.keyInterests || null,
-            linkedinUrl: e.linkedin_url || e.linkedinUrl || null,
-            companyWebsite: e.company_website || e.companyWebsite || null,
-          });
-          imported++;
-        } catch (err: any) {
-          errors++;
-        }
-      }
-      res.json({ message: `Import complete: ${imported} imported, ${skipped} skipped (already exist), ${errors} errors`, imported, skipped, errors });
+      console.log(`[enrichment-import] Starting import of ${enrichments.length} enrichments`);
+
+      const mapped: Parameters<typeof storage.bulkImportSpeakerEnrichments>[0] = enrichments.map((e: any) => ({
+        speakerName: e.speaker_name || e.speakerName,
+        speakerCompany: e.speaker_company || e.speakerCompany || null,
+        summary: e.summary || null,
+        companySummary: e.company_summary || e.companySummary || null,
+        citations: e.citations || [],
+        personLocation: e.person_location || e.personLocation || null,
+        companyLocation: e.company_location || e.companyLocation || null,
+        keyInterests: e.key_interests || e.keyInterests || null,
+        linkedinUrl: e.linkedin_url || e.linkedinUrl || null,
+        companyWebsite: e.company_website || e.companyWebsite || null,
+      }));
+
+      const result = await storage.bulkImportSpeakerEnrichments(mapped);
+      console.log(`[enrichment-import] Complete: ${result.imported} imported, ${result.skipped} skipped, ${result.errors} errors`);
+      res.json({
+        message: `Import complete: ${result.imported} imported, ${result.skipped} skipped (already exist), ${result.errors} errors`,
+        ...result,
+      });
     } catch (err: any) {
+      console.error(`[enrichment-import] Error: ${err.message}`);
       res.status(500).json({ message: err.message });
     }
   });

@@ -69,6 +69,7 @@ export interface IStorage {
   getCompanyEnrichments(company: string): Promise<SpeakerEnrichment[]>;
   getAllSpeakerEnrichments(): Promise<SpeakerEnrichment[]>;
   saveSpeakerEnrichment(enrichment: InsertSpeakerEnrichment): Promise<SpeakerEnrichment>;
+  bulkImportSpeakerEnrichments(enrichments: InsertSpeakerEnrichment[]): Promise<{ imported: number; skipped: number; errors: number }>;
 
   searchEvents(params: {
     search?: string;
@@ -465,6 +466,57 @@ export class DatabaseStorage implements IStorage {
       .values(enrichment)
       .returning();
     return result;
+  }
+
+  async bulkImportSpeakerEnrichments(enrichments: InsertSpeakerEnrichment[]): Promise<{ imported: number; skipped: number; errors: number }> {
+    const existing = await db.select({
+      name: speakerEnrichments.speakerName,
+      company: speakerEnrichments.speakerCompany,
+    }).from(speakerEnrichments);
+    const existingKeys = new Set(
+      existing.map(e => `${e.name}|||${e.company || ""}`)
+    );
+
+    const toInsert: typeof enrichments = [];
+    for (const e of enrichments) {
+      const key = `${e.speakerName}|||${e.speakerCompany || ""}`;
+      if (!existingKeys.has(key)) {
+        existingKeys.add(key);
+        toInsert.push(e);
+      }
+    }
+
+    const skipped = enrichments.length - toInsert.length;
+    let imported = 0;
+    let errors = 0;
+    const BATCH_SIZE = 100;
+
+    for (let i = 0; i < toInsert.length; i += BATCH_SIZE) {
+      const batch = toInsert.slice(i, i + BATCH_SIZE);
+      try {
+        const result = await db
+          .insert(speakerEnrichments)
+          .values(batch)
+          .onConflictDoNothing()
+          .returning({ id: speakerEnrichments.id });
+        imported += result.length;
+      } catch (err: any) {
+        for (const single of batch) {
+          try {
+            const result = await db
+              .insert(speakerEnrichments)
+              .values(single)
+              .onConflictDoNothing()
+              .returning({ id: speakerEnrichments.id });
+            imported += result.length;
+          } catch {
+            errors++;
+          }
+        }
+      }
+    }
+
+    return { imported, skipped, errors };
   }
 
   async searchEvents(params: {

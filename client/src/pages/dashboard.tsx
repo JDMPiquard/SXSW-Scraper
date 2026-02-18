@@ -479,6 +479,7 @@ export default function Dashboard() {
   const [importModalOpen, setImportModalOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [importFile, setImportFile] = useState<File | null>(null);
+  const [importFileCount, setImportFileCount] = useState<number | null>(null);
 
   const importEnrichmentsMutation = useMutation({
     mutationFn: async (file: File) => {
@@ -488,6 +489,7 @@ export default function Dashboard() {
       if (!Array.isArray(enrichments)) {
         throw new Error("File must contain an 'enrichments' array or be an array of enrichments");
       }
+      setImportFileCount(enrichments.length);
       const res = await apiRequest("POST", "/api/enrichments/import", { enrichments });
       return (await res.json()) as { message: string; imported: number; skipped: number; errors: number };
     },
@@ -495,6 +497,7 @@ export default function Dashboard() {
       toast({ title: "Import Complete", description: data.message });
       setImportModalOpen(false);
       setImportFile(null);
+      setImportFileCount(null);
       queryClient.invalidateQueries({ queryKey: ["/api/stats"] });
     },
     onError: (err: Error) => {
@@ -1479,7 +1482,7 @@ export default function Dashboard() {
         </DialogContent>
       </Dialog>
 
-      <Dialog open={importModalOpen} onOpenChange={(open) => { setImportModalOpen(open); if (!open) setImportFile(null); }}>
+      <Dialog open={importModalOpen} onOpenChange={(open) => { if (importEnrichmentsMutation.isPending) return; setImportModalOpen(open); if (!open) { setImportFile(null); setImportFileCount(null); } }}>
         <DialogContent>
           <DialogHeader>
             <DialogTitle data-testid="import-modal-title">Import Enrichments</DialogTitle>
@@ -1488,40 +1491,64 @@ export default function Dashboard() {
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4 py-2">
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept=".json"
-              className="hidden"
-              onChange={(e) => {
-                const file = e.target.files?.[0] || null;
-                setImportFile(file);
-              }}
-              data-testid="input-import-file"
-            />
-            <button
-              onClick={() => fileInputRef.current?.click()}
-              className="w-full flex flex-col items-center gap-2 px-4 py-8 rounded-md border-2 border-dashed border-border hover-elevate transition-colors cursor-pointer"
-              data-testid="button-import-file-picker"
-            >
-              <FileUp className="w-8 h-8 text-muted-foreground" />
-              {importFile ? (
-                <div className="text-center">
-                  <p className="text-sm font-medium">{importFile.name}</p>
-                  <p className="text-xs text-muted-foreground">{(importFile.size / 1024).toFixed(0)} KB</p>
-                </div>
-              ) : (
-                <div className="text-center">
-                  <p className="text-sm font-medium">Choose a JSON file</p>
-                  <p className="text-xs text-muted-foreground">Select an enrichments export file</p>
-                </div>
-              )}
-            </button>
+            {importEnrichmentsMutation.isPending ? (
+              <div className="flex flex-col items-center gap-3 py-8">
+                <Loader2 className="w-8 h-8 animate-spin text-primary" />
+                <p className="text-sm font-medium">Importing{importFileCount ? ` ${importFileCount.toLocaleString()}` : ""} enrichments...</p>
+                <p className="text-xs text-muted-foreground">This may take a moment for large files</p>
+              </div>
+            ) : (
+              <>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept=".json"
+                  className="hidden"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0] || null;
+                    setImportFile(file);
+                    setImportFileCount(null);
+                    if (file) {
+                      file.text().then(text => {
+                        try {
+                          const data = JSON.parse(text);
+                          const arr = data.enrichments || data;
+                          if (Array.isArray(arr)) setImportFileCount(arr.length);
+                        } catch {}
+                      });
+                    }
+                  }}
+                  data-testid="input-import-file"
+                />
+                <button
+                  onClick={() => fileInputRef.current?.click()}
+                  className="w-full flex flex-col items-center gap-2 px-4 py-8 rounded-md border-2 border-dashed border-border hover-elevate transition-colors cursor-pointer"
+                  data-testid="button-import-file-picker"
+                >
+                  <FileUp className="w-8 h-8 text-muted-foreground" />
+                  {importFile ? (
+                    <div className="text-center">
+                      <p className="text-sm font-medium">{importFile.name}</p>
+                      <p className="text-xs text-muted-foreground">
+                        {(importFile.size / 1024).toFixed(0)} KB
+                        {importFileCount !== null && ` \u00B7 ${importFileCount.toLocaleString()} enrichments`}
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="text-center">
+                      <p className="text-sm font-medium">Choose a JSON file</p>
+                      <p className="text-xs text-muted-foreground">Select an enrichments export file</p>
+                    </div>
+                  )}
+                </button>
+              </>
+            )}
           </div>
           <DialogFooter>
             <Button
               variant="outline"
-              onClick={() => { setImportModalOpen(false); setImportFile(null); }}
+              onClick={() => { setImportModalOpen(false); setImportFile(null); setImportFileCount(null); }}
+              disabled={importEnrichmentsMutation.isPending}
               data-testid="button-import-cancel"
             >
               Cancel
