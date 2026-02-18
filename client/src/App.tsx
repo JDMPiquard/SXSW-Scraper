@@ -4,6 +4,7 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { AuthProvider } from "@/lib/auth";
+import { Navbar } from "@/components/navbar";
 import NotFound from "@/pages/not-found";
 import Dashboard from "@/pages/dashboard";
 import AiSearch from "@/pages/ai-search";
@@ -29,8 +30,13 @@ function App() {
     <QueryClientProvider client={queryClient}>
       <TooltipProvider>
         <AuthProvider>
+          <div className="min-h-screen flex flex-col">
+            <Navbar />
+            <main className="flex-1">
+              <Router />
+            </main>
+          </div>
           <Toaster />
-          <Router />
         </AuthProvider>
       </TooltipProvider>
     </QueryClientProvider>
