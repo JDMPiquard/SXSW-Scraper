@@ -444,14 +444,30 @@ export function registerMobileRoutes(app: Express): void {
           } else {
             const eventId = result.payload?.event_id;
             if (eventId) {
-              const event = await storage.getEventByEventId(eventId);
-              if (event) {
-                const enriched = await enrichEvent(event);
+              try {
+                const event = await storage.getEventByEventId(eventId);
+                if (event) {
+                  const enriched = await enrichEvent(event);
+                  enrichedResults.push({
+                    type: "event",
+                    score: result.score,
+                    originalScore: (result as any).originalScore,
+                    data: enriched,
+                  });
+                } else {
+                  enrichedResults.push({
+                    type: "event",
+                    score: result.score,
+                    originalScore: (result as any).originalScore,
+                    data: result.payload,
+                  });
+                }
+              } catch {
                 enrichedResults.push({
                   type: "event",
                   score: result.score,
                   originalScore: (result as any).originalScore,
-                  data: enriched,
+                  data: result.payload,
                 });
               }
             }

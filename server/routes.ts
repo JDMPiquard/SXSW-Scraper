@@ -889,15 +889,24 @@ export async function registerRoutes(
       for (const result of results) {
         const eventId = result.payload?.event_id;
         if (eventId) {
-          const event = await storage.getEventByEventId(eventId);
-          if (event) {
-            const enriched = await enrichEventSpeakers(event);
-            enrichedResults.push({
-              score: result.score,
-              originalScore: (result as any).originalScore,
-              event: enriched,
-            });
-          } else {
+          try {
+            const event = await storage.getEventByEventId(eventId);
+            if (event) {
+              const enriched = await enrichEventSpeakers(event);
+              enrichedResults.push({
+                score: result.score,
+                originalScore: (result as any).originalScore,
+                event: enriched,
+              });
+            } else {
+              enrichedResults.push({
+                score: result.score,
+                originalScore: (result as any).originalScore,
+                event: null,
+                payload: result.payload,
+              });
+            }
+          } catch {
             enrichedResults.push({
               score: result.score,
               originalScore: (result as any).originalScore,
