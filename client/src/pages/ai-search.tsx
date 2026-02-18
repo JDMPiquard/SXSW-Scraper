@@ -1,6 +1,5 @@
 import { useState, useCallback } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
-import { apiRequest } from "@/lib/queryClient";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -364,29 +363,62 @@ export default function AiSearchPage() {
       if (appliedFilters.venues.length > 0) body.venues = appliedFilters.venues;
       if (appliedFilters.dates.length > 0) body.dates = appliedFilters.dates;
       if (appliedFilters.source) body.source = appliedFilters.source;
-      const res = await apiRequest("POST", "/api/qdrant/search", body);
-      return (await res.json()) as QdrantSearchResponse;
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 45000);
+      try {
+        const res = await fetch("/api/qdrant/search", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+          credentials: "include",
+          signal: controller.signal,
+        });
+        if (!res.ok) {
+          const errData = await res.json().catch(() => ({}));
+          throw new Error((errData as any)?.message || `Search failed (${res.status})`);
+        }
+        return (await res.json()) as QdrantSearchResponse;
+      } catch (err: any) {
+        if (err.name === "AbortError") {
+          throw new Error("Search timed out — please try again");
+        }
+        throw err;
+      } finally {
+        clearTimeout(timeout);
+      }
     },
   });
 
   const r2Mutation = useMutation({
     mutationFn: async ({ query }: { query: string }) => {
-      const res = await fetch("/api/ai-search", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ query, maxResults: 30 }),
-      });
-      const text = await res.text();
-      let json: any;
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 45000);
       try {
-        json = JSON.parse(text);
-      } catch {
-        throw new Error(res.status >= 500 ? `Cloudflare returned ${res.status} — service may be temporarily unavailable` : `Unexpected response (${res.status})`);
+        const res = await fetch("/api/ai-search", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ query, maxResults: 30 }),
+          signal: controller.signal,
+        });
+        const text = await res.text();
+        let json: any;
+        try {
+          json = JSON.parse(text);
+        } catch {
+          throw new Error(res.status >= 500 ? `Cloudflare returned ${res.status} — service may be temporarily unavailable` : `Unexpected response (${res.status})`);
+        }
+        if (!res.ok) {
+          throw new Error(json?.message || `R2 search failed (${res.status})`);
+        }
+        return json as R2SearchResponse;
+      } catch (err: any) {
+        if (err.name === "AbortError") {
+          throw new Error("Search timed out — please try again");
+        }
+        throw err;
+      } finally {
+        clearTimeout(timeout);
       }
-      if (!res.ok) {
-        throw new Error(json?.message || `R2 search failed (${res.status})`);
-      }
-      return json as R2SearchResponse;
     },
   });
 

@@ -479,18 +479,32 @@ export function registerMobileRoutes(app: Express): void {
 
       const searchUrl = `https://api.cloudflare.com/client/v4/accounts/${accountId}/autorag/rags/${autoragName}/search`;
 
-      const cfResponse = await fetch(searchUrl, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${apiToken}`,
-        },
-        body: JSON.stringify({
-          query,
-          rewrite_query: true,
-          max_num_results: maxResults || 15,
-        }),
-      });
+      const cfController = new AbortController();
+      const cfTimeout = setTimeout(() => cfController.abort(), 30000);
+
+      let cfResponse: Response;
+      try {
+        cfResponse = await fetch(searchUrl, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${apiToken}`,
+          },
+          body: JSON.stringify({
+            query,
+            rewrite_query: true,
+            max_num_results: maxResults || 15,
+          }),
+          signal: cfController.signal,
+        });
+      } catch (err: any) {
+        clearTimeout(cfTimeout);
+        if (err.name === "AbortError") {
+          return res.status(504).json({ message: "Cloudflare AI Search timed out after 30 seconds" });
+        }
+        throw err;
+      }
+      clearTimeout(cfTimeout);
 
       if (!cfResponse.ok) {
         const errorText = await cfResponse.text();

@@ -56,6 +56,7 @@ function getQdrantClient(): QdrantClient {
   qdrantClient = new QdrantClient({
     url,
     apiKey: apiKey || undefined,
+    timeout: 30000,
   });
 
   return qdrantClient;
@@ -804,17 +805,31 @@ export async function rerankWithCloudflare(
     text: (r.payload?.searchable_text || r.payload?.title || "").substring(0, 2000),
   }));
 
-  const response = await fetch(
-    `https://api.cloudflare.com/client/v4/accounts/${accountId}/ai/run/@cf/baai/bge-reranker-base`,
-    {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${apiToken}`,
-      },
-      body: JSON.stringify({ query, contexts }),
+  const rerankController = new AbortController();
+  const rerankTimeout = setTimeout(() => rerankController.abort(), 20000);
+
+  let response: Response;
+  try {
+    response = await fetch(
+      `https://api.cloudflare.com/client/v4/accounts/${accountId}/ai/run/@cf/baai/bge-reranker-base`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${apiToken}`,
+        },
+        body: JSON.stringify({ query, contexts }),
+        signal: rerankController.signal,
+      }
+    );
+  } catch (err: any) {
+    clearTimeout(rerankTimeout);
+    if (err.name === "AbortError") {
+      throw new Error("Cloudflare reranker timed out after 20 seconds");
     }
-  );
+    throw err;
+  }
+  clearTimeout(rerankTimeout);
 
   if (!response.ok) {
     const errorText = await response.text();
