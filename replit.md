@@ -80,6 +80,19 @@ The frontend, built with React, Vite, and TanStack Query, provides an interactiv
 - `DELETE /api/mobile/me/saved-events/:eventId` - Unsave an event
 - `GET /api/mobile/me/saved-events/:eventId/check` - Check if event is saved
 
+### Mobile Data Endpoints
+- `GET /api/mobile/events` - Search/filter events with pagination
+- `GET /api/mobile/events/:id` - Get specific event by ID (with enriched speakers)
+- `GET /api/mobile/presenters` - Search/filter presenters with pagination
+- `GET /api/mobile/presenters/:name` - Get specific presenter with enriched events
+- `GET /api/mobile/companies` - Search/filter companies with pagination
+- `GET /api/mobile/companies/:name` - Get specific company with speakers, enriched events
+- `GET /api/mobile/search?q=` - Unified search across events, presenters, and companies
+- `GET /api/mobile/filters` - Get available filter options (tracks, event types, sources)
+- `GET /api/mobile/ai-search/filters` - Get AI search filter options and backends
+- `POST /api/mobile/ai-search` - AI-powered semantic search
+- `POST /api/mobile/llm` - Direct LLM proxy
+
 ### Frontend Pages
 - `/login` - Email magic link login form
 - `/authenticate` - Callback page that handles magic link token validation

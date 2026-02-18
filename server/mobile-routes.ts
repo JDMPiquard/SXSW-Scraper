@@ -178,11 +178,11 @@ export function registerMobileRoutes(app: Express): void {
       if (!result.speaker) {
         return res.status(404).json({ message: "Presenter not found" });
       }
-      const formattedEvents = result.events.map(formatEvent);
+      const enrichedEvents = await enrichEvents(result.events);
       const enrichment = result.enrichment;
       res.json({
         speaker: result.speaker,
-        events: formattedEvents,
+        events: enrichedEvents,
         enrichment,
         personEnrichment: enrichment
           ? {
@@ -200,6 +200,106 @@ export function registerMobileRoutes(app: Express): void {
               companyWebsite: enrichment.companyWebsite || "",
             }
           : null,
+      });
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  app.get("/api/mobile/companies", async (req, res) => {
+    try {
+      const result = await storage.searchCompanies({
+        search: req.query.search as string | undefined,
+        page: req.query.page ? parseInt(req.query.page as string, 10) : undefined,
+        limit: req.query.limit ? parseInt(req.query.limit as string, 10) : undefined,
+      });
+      res.json(result);
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  app.get("/api/mobile/companies/:name", async (req, res) => {
+    try {
+      const companyName = decodeURIComponent(req.params.name);
+      const result = await storage.getCompanyByName(companyName);
+      if (result.speakers.length === 0 && result.events.length === 0) {
+        return res.status(404).json({ message: "Company not found" });
+      }
+      const enrichedEvents = await enrichEvents(result.events);
+      const enrichment = result.enrichment;
+
+      const speakersWithEnrichment = await Promise.all(
+        result.speakers.map(async (speaker) => {
+          const speakerEnrichment = await storage.getSpeakerEnrichment(
+            speaker.name,
+            speaker.company || undefined,
+          );
+          return {
+            ...speaker,
+            enrichment: speakerEnrichment || null,
+            personEnrichment: speakerEnrichment
+              ? {
+                  summary: speakerEnrichment.summary || "",
+                  personLocation: speakerEnrichment.personLocation || "",
+                  keyInterests: speakerEnrichment.keyInterests || "",
+                  linkedinUrl: speakerEnrichment.linkedinUrl || "",
+                  citations: speakerEnrichment.citations || [],
+                }
+              : null,
+          };
+        }),
+      );
+
+      res.json({
+        company: companyName,
+        speakers: speakersWithEnrichment,
+        events: enrichedEvents,
+        enrichment,
+        companyEnrichment: enrichment
+          ? {
+              companySummary: enrichment.companySummary || "",
+              companyLocation: enrichment.companyLocation || "",
+              companyWebsite: enrichment.companyWebsite || "",
+            }
+          : null,
+      });
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  app.get("/api/mobile/search", async (req, res) => {
+    try {
+      const query = req.query.q as string;
+      if (!query || query.trim().length === 0) {
+        return res.status(400).json({ message: "q query parameter is required" });
+      }
+      const limitParam = req.query.limit ? parseInt(req.query.limit as string, 10) : 10;
+      const limit = Math.min(50, Math.max(1, limitParam));
+
+      const [eventsResult, presentersResult, companiesResult] = await Promise.all([
+        storage.searchEvents({ search: query, page: 1, limit }),
+        storage.searchPresenters({ search: query, page: 1, limit }),
+        storage.searchCompanies({ search: query, page: 1, limit }),
+      ]);
+
+      const enrichedEvents = await enrichEvents(eventsResult.events);
+
+      res.json({
+        query,
+        events: {
+          results: enrichedEvents,
+          total: eventsResult.total,
+        },
+        presenters: {
+          results: presentersResult.presenters,
+          total: presentersResult.total,
+        },
+        companies: {
+          results: companiesResult.companies,
+          total: companiesResult.total,
+        },
       });
     } catch (err: any) {
       res.status(500).json({ message: err.message });

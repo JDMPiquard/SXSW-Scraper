@@ -90,6 +90,19 @@ export interface IStorage {
     limit?: number;
   }): Promise<{ presenters: { name: string; title?: string; company?: string; imageUrl?: string; eventCount: number; enrichment?: SpeakerEnrichment | null }[]; total: number; page: number; limit: number; totalPages: number }>;
 
+  searchCompanies(params: {
+    search?: string;
+    page?: number;
+    limit?: number;
+  }): Promise<{ companies: { company: string; speakerCount: number; eventCount: number }[]; total: number; page: number; limit: number; totalPages: number }>;
+
+  getCompanyByName(companyName: string): Promise<{
+    company: string;
+    speakers: { name: string; title?: string; company?: string; imageUrl?: string; bio?: string; speakerType?: string; entityId?: number; profileUrl?: string }[];
+    events: SxswEvent[];
+    enrichment: SpeakerEnrichment | null;
+  }>;
+
   getPresenterByName(name: string): Promise<{
     speaker: { name: string; title?: string; company?: string; imageUrl?: string; bio?: string; speakerType?: string; entityId?: number; profileUrl?: string } | null;
     events: SxswEvent[];
@@ -614,6 +627,70 @@ export class DatabaseStorage implements IStorage {
     }
     const enrichment = await this.getSpeakerEnrichment(name, speakerInfo?.company || undefined);
     return { speaker: speakerInfo, events, enrichment };
+  }
+
+  async searchCompanies(params: {
+    search?: string;
+    page?: number;
+    limit?: number;
+  }): Promise<{ companies: { company: string; speakerCount: number; eventCount: number }[]; total: number; page: number; limit: number; totalPages: number }> {
+    const page = Math.max(1, params.page || 1);
+    const limit = Math.min(100, Math.max(1, params.limit || 20));
+    const offset = (page - 1) * limit;
+
+    const filterParts: ReturnType<typeof sql>[] = [];
+    filterParts.push(sql`e.speakers IS NOT NULL AND speaker->>'company' IS NOT NULL AND speaker->>'company' != ''`);
+
+    if (params.search) {
+      filterParts.push(sql`speaker->>'company' ILIKE ${'%' + params.search + '%'}`);
+    }
+
+    const whereFragment = sql.join(filterParts, sql` AND `);
+
+    const countResult = await db.execute(
+      sql`SELECT count(DISTINCT speaker->>'company')::int as count
+          FROM sxsw_events e, jsonb_array_elements(e.speakers::jsonb) AS speaker
+          WHERE ${whereFragment}`
+    );
+
+    const total = Number((countResult as any).rows?.[0]?.count || 0);
+
+    const dataResult = await db.execute(
+      sql`SELECT 
+            speaker->>'company' as company,
+            count(DISTINCT speaker->>'name')::int as "speakerCount",
+            count(DISTINCT e.id)::int as "eventCount"
+          FROM sxsw_events e, jsonb_array_elements(e.speakers::jsonb) AS speaker
+          WHERE ${whereFragment}
+          GROUP BY speaker->>'company'
+          ORDER BY speaker->>'company'
+          LIMIT ${limit} OFFSET ${offset}`
+    );
+
+    const companies = (dataResult as any).rows || [];
+
+    return {
+      companies,
+      total,
+      page,
+      limit,
+      totalPages: Math.ceil(total / limit),
+    };
+  }
+
+  async getCompanyByName(companyName: string): Promise<{
+    company: string;
+    speakers: { name: string; title?: string; company?: string; imageUrl?: string; bio?: string; speakerType?: string; entityId?: number; profileUrl?: string }[];
+    events: SxswEvent[];
+    enrichment: SpeakerEnrichment | null;
+  }> {
+    const [speakers, events, enrichments] = await Promise.all([
+      this.getSpeakersByCompany(companyName),
+      this.getEventsByCompany(companyName),
+      this.getCompanyEnrichments(companyName),
+    ]);
+    const bestEnrichment = enrichments.find(e => e.companySummary) || enrichments[0] || null;
+    return { company: companyName, speakers, events, enrichment: bestEnrichment };
   }
 
   async createScrapeJob(job: InsertScrapeJob): Promise<ScrapeJob> {
