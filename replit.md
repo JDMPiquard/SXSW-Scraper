@@ -45,3 +45,41 @@ The frontend, built with React, Vite, and TanStack Query, provides an interactiv
 - **Cloudflare Workers AI**: Utilized for BGE reranking in Qdrant search.
 - **Cloudflare AutoRAG**: Used for Cloudflare AI Search integration.
 - **Leaflet/OpenStreetMap**: For interactive venue maps.
+- **Stytch**: Authentication platform for passwordless login (Email Magic Links). Supports both web (cookie-based) and API (Bearer token) authentication.
+
+## Authentication (Stytch)
+
+### Architecture
+- **Backend**: `server/stytch.ts` - Stytch client initialization, session validation middleware (`requireAuth`, `optionalAuth`), and auto-creation of user profiles on first login.
+- **Frontend**: `client/src/lib/auth.tsx` - React auth context with login/logout/session state management.
+- **Login flow**: User enters email -> receives magic link -> clicks link -> redirected to `/authenticate` -> token validated -> session cookie set -> profile auto-created/linked.
+- **Mobile/API flow**: Mobile app authenticates via Stytch SDK, sends session token as `Authorization: Bearer <token>` header. Backend validates and links to user profile.
+
+### Auth Middleware
+- `requireAuth` - Validates session token (from cookie or Authorization header), auto-creates user profile by email if needed, attaches `req.auth` with profile/session data. Returns 401 if invalid.
+- `optionalAuth` - Same but silently continues if no token present.
+- Protected routes: profile updates, profile deletion, saved events CRUD. Public routes: event listing, search, speakers, companies, stats.
+
+### Secrets Required
+- `STYTCH_PROJECT_ID` - Stytch project ID from dashboard
+- `STYTCH_SECRET` - Stytch secret key from dashboard
+- `VITE_STYTCH_PUBLIC_TOKEN` - Stytch public token (for frontend SDK if needed)
+
+### Auth API Endpoints
+- `GET /api/auth/status` - Check if Stytch is configured
+- `POST /api/auth/login-magic-link` - Send magic link email (body: `{ email }`)
+- `POST /api/auth/authenticate` - Validate magic link token and create session (body: `{ token, type? }`)
+- `GET /api/auth/me` - Get authenticated user profile (requires auth)
+- `POST /api/auth/logout` - Revoke session and clear cookie
+
+### Mobile Auth Endpoints
+- `GET /api/mobile/me` - Get authenticated user profile
+- `PATCH /api/mobile/me` - Update authenticated user profile
+- `GET /api/mobile/me/saved-events` - List saved events
+- `POST /api/mobile/me/saved-events` - Save an event (body: `{ eventId }`)
+- `DELETE /api/mobile/me/saved-events/:eventId` - Unsave an event
+- `GET /api/mobile/me/saved-events/:eventId/check` - Check if event is saved
+
+### Frontend Pages
+- `/login` - Email magic link login form
+- `/authenticate` - Callback page that handles magic link token validation

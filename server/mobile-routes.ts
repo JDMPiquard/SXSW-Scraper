@@ -4,6 +4,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { storage } from "./storage";
 import { searchQdrant, rerankWithCloudflare, isQdrantConfigured, isRerankConfigured } from "./qdrant";
 import { qdrantFilterableFields } from "./event-document-config";
+import { requireAuth } from "./stytch";
 
 let _llmClient: Anthropic | null = null;
 function getLLMClient(): Anthropic {
@@ -596,6 +597,78 @@ export function registerMobileRoutes(app: Express): void {
       });
     } catch (err: any) {
       console.error("Mobile LLM error:", err.message);
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  app.get("/api/mobile/me", requireAuth, async (req, res) => {
+    try {
+      res.json({
+        profile: req.auth!.profile,
+        email: req.auth!.email,
+      });
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  app.patch("/api/mobile/me", requireAuth, async (req, res) => {
+    try {
+      const updates = { ...req.body };
+      delete updates.id;
+      delete updates.email;
+      delete updates.createdAt;
+      delete updates.updatedAt;
+      const profile = await storage.updateUserProfile(req.auth!.profile.id, updates);
+      res.json(profile);
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  app.get("/api/mobile/me/saved-events", requireAuth, async (req, res) => {
+    try {
+      const events = await storage.getSavedEvents(req.auth!.profile.id);
+      res.json(events.map(formatEvent));
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  app.post("/api/mobile/me/saved-events", requireAuth, async (req, res) => {
+    try {
+      const { eventId } = req.body;
+      if (!eventId) {
+        return res.status(400).json({ message: "eventId is required" });
+      }
+      const event = await storage.getEventById(eventId);
+      if (!event) {
+        return res.status(404).json({ message: "Event not found" });
+      }
+      const saved = await storage.saveEvent(req.auth!.profile.id, eventId);
+      res.status(201).json(saved);
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  app.delete("/api/mobile/me/saved-events/:eventId", requireAuth, async (req, res) => {
+    try {
+      const removed = await storage.unsaveEvent(req.auth!.profile.id, req.params.eventId as string);
+      if (!removed) {
+        return res.status(404).json({ message: "Saved event not found" });
+      }
+      res.json({ message: "Event unsaved" });
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  app.get("/api/mobile/me/saved-events/:eventId/check", requireAuth, async (req, res) => {
+    try {
+      const saved = await storage.isEventSaved(req.auth!.profile.id, req.params.eventId as string);
+      res.json({ saved });
+    } catch (err: any) {
       res.status(500).json({ message: err.message });
     }
   });

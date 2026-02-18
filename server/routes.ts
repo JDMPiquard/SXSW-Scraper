@@ -3,6 +3,7 @@ import { createServer, type Server } from "http";
 import { storage } from "./storage";
 import type { SxswEvent, SpeakerInfo } from "@shared/schema";
 import { insertUserProfileSchema } from "@shared/schema";
+import { requireAuth, optionalAuth, isStytchConfigured, getStytchClient } from "./stytch";
 import { startScraping, isScrapingActive } from "./scraper";
 import { startUnofficialScraping, isUnofficialScrapingActive, cancelUnofficialScraping } from "./unofficial-scraper";
 import { uploadAllToR2, uploadAllToR2Background, uploadAllEventsToR2, uploadAllPeopleToR2, uploadAllCompaniesToR2, isR2Configured, getLastSyncResult, isR2SyncRunning, getR2SyncProgress, cancelR2Sync } from "./r2";
@@ -815,29 +816,125 @@ export async function registerRoutes(
     }
   });
 
-  app.post("/api/user-profiles", async (req, res) => {
+  app.get("/api/auth/status", (_req, res) => {
+    res.json({ configured: isStytchConfigured() });
+  });
+
+  app.post("/api/auth/login-magic-link", async (req, res) => {
     try {
-      const parsed = insertUserProfileSchema.safeParse({
-        ...req.body,
-        email: req.body.email?.toLowerCase(),
+      const client = getStytchClient();
+      if (!client) {
+        return res.status(503).json({ message: "Authentication service not configured" });
+      }
+      const { email } = req.body;
+      if (!email) {
+        return res.status(400).json({ message: "email is required" });
+      }
+      const baseUrl = `${req.protocol}://${req.get("host")}`;
+      const response = await client.magicLinks.email.loginOrCreate({
+        email: email.toLowerCase(),
+        login_magic_link_url: `${baseUrl}/authenticate`,
+        signup_magic_link_url: `${baseUrl}/authenticate`,
+        login_expiration_minutes: 60,
+        signup_expiration_minutes: 60,
       });
-      if (!parsed.success) {
-        return res.status(400).json({ message: "Invalid profile data", errors: parsed.error.flatten() });
+      res.json({ message: "Magic link sent", emailId: response.email_id });
+    } catch (err: any) {
+      console.error("Magic link error:", err.error_type || err.message);
+      res.status(500).json({ message: "Failed to send magic link" });
+    }
+  });
+
+  app.post("/api/auth/authenticate", async (req, res) => {
+    try {
+      const client = getStytchClient();
+      if (!client) {
+        return res.status(503).json({ message: "Authentication service not configured" });
       }
-      const existing = await storage.getUserProfileByEmail(parsed.data.email);
-      if (existing) {
-        return res.status(409).json({ message: "A profile with this email already exists", profile: existing });
+      const { token, type } = req.body;
+      if (!token) {
+        return res.status(400).json({ message: "token is required" });
       }
-      const profile = await storage.createUserProfile(parsed.data);
-      res.status(201).json(profile);
+
+      let authResponse;
+      if (type === "oauth") {
+        authResponse = await client.oauth.authenticate({ token, session_duration_minutes: 10080 });
+      } else {
+        authResponse = await client.magicLinks.authenticate({ token, session_duration_minutes: 10080 });
+      }
+
+      const email = authResponse.user.emails?.[0]?.email;
+      if (!email) {
+        return res.status(400).json({ message: "No email associated with account" });
+      }
+
+      let profile = await storage.getUserProfileByEmail(email.toLowerCase());
+      if (!profile) {
+        profile = await storage.createUserProfile({ email: email.toLowerCase() });
+      }
+
+      res.cookie("stytch_session", authResponse.session_token, {
+        httpOnly: true,
+        secure: req.secure || req.headers["x-forwarded-proto"] === "https",
+        sameSite: "lax",
+        maxAge: 7 * 24 * 60 * 60 * 1000,
+        path: "/",
+      });
+
+      res.json({
+        sessionToken: authResponse.session_token,
+        profile,
+      });
+    } catch (err: any) {
+      console.error("Auth error:", err.error_type || err.message);
+      res.status(401).json({ message: "Authentication failed" });
+    }
+  });
+
+  app.get("/api/auth/me", requireAuth, async (req, res) => {
+    try {
+      res.json({
+        profile: req.auth!.profile,
+        stytchUserId: req.auth!.stytchUserId,
+        email: req.auth!.email,
+      });
     } catch (err: any) {
       res.status(500).json({ message: err.message });
     }
   });
 
-  app.get("/api/user-profiles/by-email/:email", async (req, res) => {
+  app.post("/api/auth/logout", async (req, res) => {
     try {
-      const profile = await storage.getUserProfileByEmail(req.params.email.toLowerCase());
+      const client = getStytchClient();
+      const authHeader = req.headers.authorization;
+      const token = authHeader?.startsWith("Bearer ")
+        ? authHeader.slice(7)
+        : req.headers.cookie
+            ?.split(";")
+            .map((c) => c.trim())
+            .find((c) => c.startsWith("stytch_session="))
+            ?.split("=")[1];
+
+      if (client && token) {
+        try {
+          await client.sessions.revoke({ session_token: token });
+        } catch {}
+      }
+
+      res.clearCookie("stytch_session", { path: "/" });
+      res.json({ message: "Logged out" });
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  app.get("/api/user-profiles/by-email/:email", requireAuth, async (req, res) => {
+    try {
+      const emailParam = (req.params.email as string).toLowerCase();
+      if (req.auth!.email !== emailParam) {
+        return res.status(403).json({ message: "You can only look up your own profile" });
+      }
+      const profile = await storage.getUserProfileByEmail(emailParam);
       if (!profile) {
         return res.status(404).json({ message: "Profile not found" });
       }
@@ -847,8 +944,11 @@ export async function registerRoutes(
     }
   });
 
-  app.get("/api/user-profiles/:id", async (req, res) => {
+  app.get("/api/user-profiles/:id", requireAuth, async (req, res) => {
     try {
+      if (req.auth!.profile.id !== req.params.id) {
+        return res.status(403).json({ message: "You can only view your own profile" });
+      }
       const profile = await storage.getUserProfileById(req.params.id);
       if (!profile) {
         return res.status(404).json({ message: "Profile not found" });
@@ -859,11 +959,10 @@ export async function registerRoutes(
     }
   });
 
-  app.patch("/api/user-profiles/:id", async (req, res) => {
+  app.patch("/api/user-profiles/:id", requireAuth, async (req, res) => {
     try {
-      const existing = await storage.getUserProfileById(req.params.id);
-      if (!existing) {
-        return res.status(404).json({ message: "Profile not found" });
+      if (req.auth!.profile.id !== req.params.id) {
+        return res.status(403).json({ message: "You can only update your own profile" });
       }
       const updates = { ...req.body };
       if (updates.email) {
@@ -879,8 +978,11 @@ export async function registerRoutes(
     }
   });
 
-  app.delete("/api/user-profiles/:id", async (req, res) => {
+  app.delete("/api/user-profiles/:id", requireAuth, async (req, res) => {
     try {
+      if (req.auth!.profile.id !== req.params.id) {
+        return res.status(403).json({ message: "You can only delete your own profile" });
+      }
       const deleted = await storage.deleteUserProfile(req.params.id);
       if (!deleted) {
         return res.status(404).json({ message: "Profile not found" });
@@ -891,11 +993,10 @@ export async function registerRoutes(
     }
   });
 
-  app.post("/api/user-profiles/:id/saved-events", async (req, res) => {
+  app.post("/api/user-profiles/:id/saved-events", requireAuth, async (req, res) => {
     try {
-      const profile = await storage.getUserProfileById(req.params.id);
-      if (!profile) {
-        return res.status(404).json({ message: "Profile not found" });
+      if (req.auth!.profile.id !== req.params.id) {
+        return res.status(403).json({ message: "You can only save events to your own profile" });
       }
       const { eventId } = req.body;
       if (!eventId) {
@@ -912,9 +1013,12 @@ export async function registerRoutes(
     }
   });
 
-  app.delete("/api/user-profiles/:id/saved-events/:eventId", async (req, res) => {
+  app.delete("/api/user-profiles/:id/saved-events/:eventId", requireAuth, async (req, res) => {
     try {
-      const removed = await storage.unsaveEvent(req.params.id, req.params.eventId);
+      if (req.auth!.profile.id !== req.params.id) {
+        return res.status(403).json({ message: "You can only unsave events from your own profile" });
+      }
+      const removed = await storage.unsaveEvent(req.params.id, req.params.eventId as string);
       if (!removed) {
         return res.status(404).json({ message: "Saved event not found" });
       }
@@ -924,11 +1028,10 @@ export async function registerRoutes(
     }
   });
 
-  app.get("/api/user-profiles/:id/saved-events", async (req, res) => {
+  app.get("/api/user-profiles/:id/saved-events", requireAuth, async (req, res) => {
     try {
-      const profile = await storage.getUserProfileById(req.params.id);
-      if (!profile) {
-        return res.status(404).json({ message: "Profile not found" });
+      if (req.auth!.profile.id !== req.params.id) {
+        return res.status(403).json({ message: "You can only view your own saved events" });
       }
       const events = await storage.getSavedEvents(req.params.id);
       res.json(events);
@@ -937,9 +1040,12 @@ export async function registerRoutes(
     }
   });
 
-  app.get("/api/user-profiles/:id/saved-events/:eventId/check", async (req, res) => {
+  app.get("/api/user-profiles/:id/saved-events/:eventId/check", requireAuth, async (req, res) => {
     try {
-      const saved = await storage.isEventSaved(req.params.id, req.params.eventId);
+      if (req.auth!.profile.id !== req.params.id) {
+        return res.status(403).json({ message: "You can only check your own saved events" });
+      }
+      const saved = await storage.isEventSaved(req.params.id, req.params.eventId as string);
       res.json({ saved });
     } catch (err: any) {
       res.status(500).json({ message: err.message });
