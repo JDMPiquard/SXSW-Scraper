@@ -11,8 +11,32 @@ async function delay(ms: number) {
 
 let enrichmentRunning = false;
 
+interface EnrichmentProgress {
+  phase: "idle" | "scanning" | "speakers" | "companies" | "complete";
+  speakersEnriched: number;
+  companiesEnriched: number;
+  totalSpeakers: number;
+  totalCompanies: number;
+  errors: number;
+  types: string[];
+}
+
+let enrichmentProgress: EnrichmentProgress = {
+  phase: "idle",
+  speakersEnriched: 0,
+  companiesEnriched: 0,
+  totalSpeakers: 0,
+  totalCompanies: 0,
+  errors: 0,
+  types: [],
+};
+
 export function isEnrichmentRunning(): boolean {
   return enrichmentRunning;
+}
+
+export function getEnrichmentProgress(): EnrichmentProgress & { running: boolean } {
+  return { running: enrichmentRunning, ...enrichmentProgress };
 }
 
 export async function autoEnrichAfterScrape(jobId: string): Promise<{
@@ -46,6 +70,16 @@ export async function runAutoEnrich(options?: {
   enrichmentRunning = true;
   const limit = options?.limit;
 
+  enrichmentProgress = {
+    phase: "scanning",
+    speakersEnriched: 0,
+    companiesEnriched: 0,
+    totalSpeakers: 0,
+    totalCompanies: 0,
+    errors: 0,
+    types: enrichTypes,
+  };
+
   const typesLabel = enrichTypes.join(", ");
   log(`Starting auto-enrichment of ${typesLabel}${limit ? ` (limit: ${limit})` : ""}...`, "enrichment");
 
@@ -72,6 +106,8 @@ export async function runAutoEnrich(options?: {
     }
 
     totalUnenrichedSpeakers = unenrichedSpeakers.length;
+    enrichmentProgress.totalSpeakers = totalUnenrichedSpeakers;
+    enrichmentProgress.phase = "speakers";
     log(`Found ${totalUnenrichedSpeakers} unenriched speakers to process`, "enrichment");
 
     for (let i = 0; i < unenrichedSpeakers.length; i += ENRICHMENT_BATCH_SIZE) {
@@ -86,12 +122,14 @@ export async function runAutoEnrich(options?: {
           await enrichSpeaker(speaker.name, speaker.company);
           speakersEnriched++;
           totalProcessed++;
+          enrichmentProgress.speakersEnriched = speakersEnriched;
           if (speakersEnriched % 10 === 0) {
             log(`Enriched ${speakersEnriched}/${totalUnenrichedSpeakers} speakers`, "enrichment");
           }
         } catch (err: any) {
           errors++;
           totalProcessed++;
+          enrichmentProgress.errors = errors;
           log(`Failed to enrich speaker ${speaker.name}: ${err.message}`, "enrichment");
         }
       }
@@ -117,6 +155,8 @@ export async function runAutoEnrich(options?: {
     }
 
     totalUnenrichedCompanies = unenrichedCompanies.length;
+    enrichmentProgress.totalCompanies = totalUnenrichedCompanies;
+    enrichmentProgress.phase = "companies";
     log(`Found ${totalUnenrichedCompanies} unenriched companies to process`, "enrichment");
 
     for (let i = 0; i < unenrichedCompanies.length; i += ENRICHMENT_BATCH_SIZE) {
@@ -131,12 +171,14 @@ export async function runAutoEnrich(options?: {
           await enrichCompany(comp.company);
           companiesEnriched++;
           totalProcessed++;
+          enrichmentProgress.companiesEnriched = companiesEnriched;
           if (companiesEnriched % 10 === 0) {
             log(`Enriched ${companiesEnriched}/${totalUnenrichedCompanies} companies`, "enrichment");
           }
         } catch (err: any) {
           errors++;
           totalProcessed++;
+          enrichmentProgress.errors = errors;
           log(`Failed to enrich company ${comp.company}: ${err.message}`, "enrichment");
         }
       }
@@ -152,6 +194,7 @@ export async function runAutoEnrich(options?: {
     "enrichment",
   );
 
+  enrichmentProgress.phase = "complete";
   enrichmentRunning = false;
 
   return { speakersEnriched, companiesEnriched, totalUnenrichedSpeakers, totalUnenrichedCompanies, errors };

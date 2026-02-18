@@ -582,8 +582,8 @@ export async function registerRoutes(
 
   app.get("/api/enrich/status", async (_req, res) => {
     try {
-      const { isEnrichmentRunning } = await import("./auto-enrich");
-      res.json({ running: isEnrichmentRunning() });
+      const { getEnrichmentProgress } = await import("./auto-enrich");
+      res.json(getEnrichmentProgress());
     } catch (err: any) {
       res.status(500).json({ message: err.message });
     }

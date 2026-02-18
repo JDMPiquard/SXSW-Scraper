@@ -427,7 +427,16 @@ export default function Dashboard() {
   const [enrichModalOpen, setEnrichModalOpen] = useState(false);
   const [enrichTypes, setEnrichTypes] = useState<Set<string>>(new Set(["speakers", "companies"]));
 
-  const enrichStatusQuery = useQuery<{ running: boolean }>({
+  const enrichStatusQuery = useQuery<{
+    running: boolean;
+    phase: "idle" | "scanning" | "speakers" | "companies" | "complete";
+    speakersEnriched: number;
+    companiesEnriched: number;
+    totalSpeakers: number;
+    totalCompanies: number;
+    errors: number;
+    types: string[];
+  }>({
     queryKey: ["/api/enrich/status"],
     refetchInterval: 3000,
   });
@@ -739,7 +748,15 @@ export default function Dashboard() {
                 ) : (
                   <Zap className="w-4 h-4 mr-2" />
                 )}
-                {enrichStatusQuery.data?.running ? "Enriching..." : "Auto-Enrich"}
+                {enrichStatusQuery.data?.running
+                  ? (() => {
+                      const s = enrichStatusQuery.data;
+                      if (s.phase === "scanning") return "Scanning...";
+                      if (s.phase === "speakers") return `Speakers ${s.speakersEnriched}/${s.totalSpeakers}`;
+                      if (s.phase === "companies") return `Companies ${s.companiesEnriched}/${s.totalCompanies}`;
+                      return "Enriching...";
+                    })()
+                  : "Auto-Enrich"}
               </Button>
               {isR2Syncing ? (
                 <Button
@@ -821,6 +838,49 @@ export default function Dashboard() {
       </header>
 
       <main className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6">
+        {enrichStatusQuery.data?.running && enrichStatusQuery.data.phase !== "idle" && (
+          <Card className="p-4 space-y-3">
+            <div className="flex items-center justify-between gap-4 flex-wrap">
+              <div className="flex items-center gap-2">
+                <Loader2 className="w-4 h-4 animate-spin text-primary" />
+                <span className="text-sm font-medium">
+                  {enrichStatusQuery.data.phase === "scanning"
+                    ? "Scanning for unenriched entries..."
+                    : enrichStatusQuery.data.phase === "speakers"
+                    ? "Enriching speakers via Perplexity..."
+                    : enrichStatusQuery.data.phase === "companies"
+                    ? "Enriching companies via Perplexity..."
+                    : "Enrichment complete"}
+                </span>
+              </div>
+              <span className="text-sm text-muted-foreground tabular-nums">
+                {enrichStatusQuery.data.phase === "speakers"
+                  ? `${enrichStatusQuery.data.speakersEnriched} / ${enrichStatusQuery.data.totalSpeakers} speakers`
+                  : enrichStatusQuery.data.phase === "companies"
+                  ? `${enrichStatusQuery.data.companiesEnriched} / ${enrichStatusQuery.data.totalCompanies} companies`
+                  : ""}
+              </span>
+            </div>
+            {(enrichStatusQuery.data.phase === "speakers" || enrichStatusQuery.data.phase === "companies") && (
+              <Progress
+                value={
+                  enrichStatusQuery.data.phase === "speakers" && enrichStatusQuery.data.totalSpeakers > 0
+                    ? (enrichStatusQuery.data.speakersEnriched / enrichStatusQuery.data.totalSpeakers) * 100
+                    : enrichStatusQuery.data.phase === "companies" && enrichStatusQuery.data.totalCompanies > 0
+                    ? (enrichStatusQuery.data.companiesEnriched / enrichStatusQuery.data.totalCompanies) * 100
+                    : 0
+                }
+                className="h-2"
+              />
+            )}
+            {enrichStatusQuery.data.errors > 0 && (
+              <p className="text-xs text-destructive flex items-center gap-1">
+                <AlertCircle className="w-3 h-3" />
+                {enrichStatusQuery.data.errors} errors encountered
+              </p>
+            )}
+          </Card>
+        )}
         {isRunning && job && (
           <Card className="p-4 space-y-3">
             <div className="flex items-center justify-between gap-4 flex-wrap">
