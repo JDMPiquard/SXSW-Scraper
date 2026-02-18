@@ -10,6 +10,7 @@ import { useToast } from "@/hooks/use-toast";
 import {
   Play,
   Upload,
+  Download,
   Search,
   Calendar,
   MapPin,
@@ -27,6 +28,7 @@ import {
   Building2,
   Globe,
   Zap,
+  FileUp,
 } from "lucide-react";
 import type { SxswEvent, ScrapeJob } from "@shared/schema";
 import { useState, useEffect, useRef } from "react";
@@ -474,6 +476,32 @@ export default function Dashboard() {
     },
   });
 
+  const [importModalOpen, setImportModalOpen] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [importFile, setImportFile] = useState<File | null>(null);
+
+  const importEnrichmentsMutation = useMutation({
+    mutationFn: async (file: File) => {
+      const text = await file.text();
+      const data = JSON.parse(text);
+      const enrichments = data.enrichments || data;
+      if (!Array.isArray(enrichments)) {
+        throw new Error("File must contain an 'enrichments' array or be an array of enrichments");
+      }
+      const res = await apiRequest("POST", "/api/enrichments/import", { enrichments });
+      return (await res.json()) as { message: string; imported: number; skipped: number; errors: number };
+    },
+    onSuccess: (data) => {
+      toast({ title: "Import Complete", description: data.message });
+      setImportModalOpen(false);
+      setImportFile(null);
+      queryClient.invalidateQueries({ queryKey: ["/api/stats"] });
+    },
+    onError: (err: Error) => {
+      toast({ title: "Import Error", description: err.message, variant: "destructive" });
+    },
+  });
+
   const [qdrantSyncModalOpen, setQdrantSyncModalOpen] = useState(false);
   const [qdrantSyncTypes, setQdrantSyncTypes] = useState<Set<string>>(new Set(["events", "speakers", "companies"]));
 
@@ -765,6 +793,25 @@ export default function Dashboard() {
                   Sync to Qdrant
                 </Button>
               )}
+              <Button
+                variant="outline"
+                onClick={() => {
+                  window.open("/api/enrichments/export", "_blank");
+                }}
+                data-testid="button-export-enrichments"
+              >
+                <Download className="w-4 h-4 mr-2" />
+                Export Enrichments
+              </Button>
+              <Button
+                variant="outline"
+                onClick={() => setImportModalOpen(true)}
+                disabled={importEnrichmentsMutation.isPending}
+                data-testid="button-import-enrichments"
+              >
+                <FileUp className="w-4 h-4 mr-2" />
+                Import Enrichments
+              </Button>
             </div>
           </div>
         </div>
@@ -1427,6 +1474,69 @@ export default function Dashboard() {
                 <Database className="w-4 h-4 mr-2" />
               )}
               Sync {qdrantSyncTypes.size === 3 ? "All" : `${qdrantSyncTypes.size} type${qdrantSyncTypes.size !== 1 ? "s" : ""}`}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={importModalOpen} onOpenChange={(open) => { setImportModalOpen(open); if (!open) setImportFile(null); }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle data-testid="import-modal-title">Import Enrichments</DialogTitle>
+            <DialogDescription>
+              Upload a JSON file exported from another environment. Existing enrichments will be skipped (no duplicates).
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4 py-2">
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".json"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0] || null;
+                setImportFile(file);
+              }}
+              data-testid="input-import-file"
+            />
+            <button
+              onClick={() => fileInputRef.current?.click()}
+              className="w-full flex flex-col items-center gap-2 px-4 py-8 rounded-md border-2 border-dashed border-border hover-elevate transition-colors cursor-pointer"
+              data-testid="button-import-file-picker"
+            >
+              <FileUp className="w-8 h-8 text-muted-foreground" />
+              {importFile ? (
+                <div className="text-center">
+                  <p className="text-sm font-medium">{importFile.name}</p>
+                  <p className="text-xs text-muted-foreground">{(importFile.size / 1024).toFixed(0)} KB</p>
+                </div>
+              ) : (
+                <div className="text-center">
+                  <p className="text-sm font-medium">Choose a JSON file</p>
+                  <p className="text-xs text-muted-foreground">Select an enrichments export file</p>
+                </div>
+              )}
+            </button>
+          </div>
+          <DialogFooter>
+            <Button
+              variant="outline"
+              onClick={() => { setImportModalOpen(false); setImportFile(null); }}
+              data-testid="button-import-cancel"
+            >
+              Cancel
+            </Button>
+            <Button
+              onClick={() => { if (importFile) importEnrichmentsMutation.mutate(importFile); }}
+              disabled={!importFile || importEnrichmentsMutation.isPending}
+              data-testid="button-import-confirm"
+            >
+              {importEnrichmentsMutation.isPending ? (
+                <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+              ) : (
+                <Upload className="w-4 h-4 mr-2" />
+              )}
+              Import
             </Button>
           </DialogFooter>
         </DialogContent>
