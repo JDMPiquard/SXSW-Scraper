@@ -1,5 +1,5 @@
 export const agentConfig = {
-  model: "claude-sonnet-4-20250514" as const,
+  model: "claude-sonnet-4-5" as const,
   maxTokens: 8192,
   maxIterations: 12,
   temperature: 0.3,
