@@ -75,13 +75,20 @@ export function hasQdrantApiKey(): boolean {
 }
 
 async function generateEmbedding(text: string): Promise<number[]> {
+  const results = await generateEmbeddingsBatch([text]);
+  return results[0];
+}
+
+async function generateEmbeddingsBatch(texts: string[]): Promise<number[][]> {
   const apiKey = process.env.OPENAI_API_KEY;
   if (!apiKey) {
     throw new Error("OPENAI_API_KEY not configured for embedding generation.");
   }
 
+  if (texts.length === 0) return [];
+
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 15000);
+  const timeoutId = setTimeout(() => controller.abort(), 60000);
 
   let response: Response;
   try {
@@ -93,14 +100,14 @@ async function generateEmbedding(text: string): Promise<number[]> {
       },
       body: JSON.stringify({
         model: EMBEDDING_MODEL,
-        input: text,
+        input: texts,
       }),
       signal: controller.signal,
     });
   } catch (err: any) {
     clearTimeout(timeoutId);
     if (err.name === "AbortError") {
-      throw new Error("OpenAI embedding request timed out after 15 seconds");
+      throw new Error("OpenAI embedding request timed out after 60 seconds");
     }
     throw err;
   }
@@ -112,7 +119,8 @@ async function generateEmbedding(text: string): Promise<number[]> {
   }
 
   const data = (await response.json()) as any;
-  return data.data[0].embedding;
+  const sorted = data.data.sort((a: any, b: any) => a.index - b.index);
+  return sorted.map((item: any) => item.embedding);
 }
 
 export function buildVectorizableText(
@@ -603,7 +611,9 @@ export function cancelQdrantSync(): boolean {
   return true;
 }
 
-async function uploadAllEventsInternal(): Promise<{
+const BATCH_SIZE = 50;
+
+async function uploadAllEventsInternal(forceAll: boolean = false): Promise<{
   uploaded: number;
   errors: number;
   total: number;
@@ -611,33 +621,84 @@ async function uploadAllEventsInternal(): Promise<{
   let uploaded = 0;
   let errors = 0;
 
-  const events = await storage.getQdrantUnuploadedEvents();
+  const events = forceAll
+    ? await storage.getAllEvents()
+    : await storage.getQdrantUnuploadedEvents();
   const total = events.length;
   qdrantSyncProgress = { uploaded: 0, errors: 0, total, status: "running" };
 
-  log(`Starting Qdrant upload for ${total} events...`, "qdrant");
+  log(`Starting Qdrant ${forceAll ? "FULL resync" : "incremental sync"} for ${total} events...`, "qdrant");
 
-  for (const event of events) {
+  for (let i = 0; i < events.length; i += BATCH_SIZE) {
     if (qdrantSyncCancelled) {
       log(`Qdrant sync cancelled after ${uploaded} uploads.`, "qdrant");
       qdrantSyncProgress = { uploaded, errors, total, status: "cancelled" };
       return { uploaded, errors, total };
     }
 
-    try {
-      const pointId = await uploadEventToQdrant(event);
-      await storage.markEventQdrantUploaded(event.id, pointId);
-      uploaded++;
-      qdrantSyncProgress = { uploaded, errors, total, status: "running" };
+    const batch = events.slice(i, i + BATCH_SIZE);
+    const prepared: { event: SxswEvent; text: string; payload: Record<string, any>; pointId: string }[] = [];
 
-      if (uploaded % 20 === 0) {
-        log(`Uploaded ${uploaded}/${total} events to Qdrant`, "qdrant");
+    for (const event of batch) {
+      try {
+        const enrichmentMap = new Map<string, SpeakerEnrichment>();
+        for (const speaker of event.speakers || []) {
+          try {
+            const enrichment = await storage.getSpeakerEnrichment(speaker.name, speaker.company || undefined);
+            if (enrichment) enrichmentMap.set(`${speaker.name}|||${speaker.company || ""}`, enrichment);
+          } catch {}
+        }
+        const text = buildVectorizableText(event, enrichmentMap);
+        const payload = buildQdrantPayload(event, enrichmentMap);
+        const pointId = generateDeterministicId(event.eventId);
+        prepared.push({ event, text, payload, pointId });
+      } catch (err: any) {
+        errors++;
+        log(`Error preparing event ${event.eventId}: ${err.message}`, "qdrant");
       }
-    } catch (err: any) {
-      errors++;
-      qdrantSyncProgress = { uploaded, errors, total, status: "running" };
-      log(`Error uploading event ${event.eventId} to Qdrant: ${err.message}`, "qdrant");
     }
+
+    if (prepared.length === 0) continue;
+
+    try {
+      const texts = prepared.map(p => p.text);
+      const vectors = await generateEmbeddingsBatch(texts);
+
+      if (vectors.length !== prepared.length) {
+        throw new Error(`Embedding count mismatch: got ${vectors.length}, expected ${prepared.length}`);
+      }
+
+      const points = prepared.map((p, idx) => ({
+        id: p.pointId,
+        vector: vectors[idx],
+        payload: p.payload,
+      }));
+
+      const client = getQdrantClient();
+      await client.upsert(COLLECTION_NAME, { wait: true, points });
+
+      for (const p of prepared) {
+        await storage.markEventQdrantUploaded(p.event.id, p.pointId);
+      }
+      uploaded += prepared.length;
+    } catch (err: any) {
+      log(`Batch embedding/upsert failed, falling back to individual: ${err.message}`, "qdrant");
+      for (const p of prepared) {
+        try {
+          const vector = await generateEmbedding(p.text);
+          const client = getQdrantClient();
+          await client.upsert(COLLECTION_NAME, { wait: true, points: [{ id: p.pointId, vector, payload: p.payload }] });
+          await storage.markEventQdrantUploaded(p.event.id, p.pointId);
+          uploaded++;
+        } catch (innerErr: any) {
+          errors++;
+          log(`Error uploading event ${p.event.eventId}: ${innerErr.message}`, "qdrant");
+        }
+      }
+    }
+
+    qdrantSyncProgress = { uploaded, errors, total, status: "running" };
+    log(`Uploaded ${uploaded}/${total} events to Qdrant`, "qdrant");
   }
 
   qdrantSyncProgress = { uploaded, errors, total, status: "completed" };
@@ -645,7 +706,7 @@ async function uploadAllEventsInternal(): Promise<{
   return { uploaded, errors, total };
 }
 
-export async function uploadAllEventsToQdrant(): Promise<{
+export async function uploadAllEventsToQdrant(forceAll: boolean = false): Promise<{
   uploaded: number;
   errors: number;
   total: number;
@@ -661,7 +722,7 @@ export async function uploadAllEventsToQdrant(): Promise<{
   try {
     qdrantClient = null;
     await ensureCollection();
-    return await uploadAllEventsInternal();
+    return await uploadAllEventsInternal(forceAll);
   } catch (err: any) {
     log(`Qdrant sync failed: ${err.message}`, "qdrant");
     qdrantSyncProgress = { uploaded: 0, errors: 0, total: 0, status: "error", errorMessage: err.message };
@@ -950,35 +1011,67 @@ export async function uploadAllPeopleToQdrant(): Promise<{
 
   log(`Starting Qdrant upload for ${total} people...`, "qdrant");
 
-  for (const presenter of presenters) {
+  for (let i = 0; i < presenters.length; i += BATCH_SIZE) {
     if (qdrantSyncCancelled) {
       log(`People sync cancelled after ${uploaded} uploads.`, "qdrant");
       return { uploaded, errors, total };
     }
 
-    try {
-      const presenterDetail = await storage.getPresenterByName(presenter.name);
-      const eventTitles = presenterDetail.events.map(e => e.title);
-      const personData: PersonData = {
-        name: presenter.name,
-        title: presenterDetail.speaker?.title,
-        company: presenterDetail.speaker?.company,
-        imageUrl: presenterDetail.speaker?.imageUrl,
-        bio: presenterDetail.speaker?.bio,
-        speakerType: presenterDetail.speaker?.speakerType,
-        entityId: presenterDetail.speaker?.entityId,
-        profileUrl: presenterDetail.speaker?.profileUrl,
-      };
-      await uploadPersonToQdrant(personData, presenterDetail.enrichment, eventTitles);
-      uploaded++;
+    const batch = presenters.slice(i, i + BATCH_SIZE);
+    const prepared: { text: string; payload: Record<string, any>; pointId: string }[] = [];
 
-      if (uploaded % 50 === 0) {
-        log(`Uploaded ${uploaded}/${total} people to Qdrant`, "qdrant");
+    for (const presenter of batch) {
+      try {
+        const presenterDetail = await storage.getPresenterByName(presenter.name);
+        const eventTitles = presenterDetail.events.map(e => e.title);
+        const personData: PersonData = {
+          name: presenter.name,
+          title: presenterDetail.speaker?.title,
+          company: presenterDetail.speaker?.company,
+          imageUrl: presenterDetail.speaker?.imageUrl,
+          bio: presenterDetail.speaker?.bio,
+          speakerType: presenterDetail.speaker?.speakerType,
+          entityId: presenterDetail.speaker?.entityId,
+          profileUrl: presenterDetail.speaker?.profileUrl,
+        };
+        const text = buildPersonVectorizableText(personData, presenterDetail.enrichment, eventTitles);
+        const payload = buildPersonPayload(personData, presenterDetail.enrichment, eventTitles);
+        const pointId = generateDeterministicId(`person:${personData.name}`);
+        prepared.push({ text, payload, pointId });
+      } catch (err: any) {
+        errors++;
+        log(`Error preparing person ${presenter.name}: ${err.message}`, "qdrant");
       }
-    } catch (err: any) {
-      errors++;
-      log(`Error uploading person ${presenter.name} to Qdrant: ${err.message}`, "qdrant");
     }
+
+    if (prepared.length === 0) continue;
+
+    try {
+      const vectors = await generateEmbeddingsBatch(prepared.map(p => p.text));
+      if (vectors.length !== prepared.length) {
+        throw new Error(`Embedding count mismatch: got ${vectors.length}, expected ${prepared.length}`);
+      }
+      const points = prepared.map((p, idx) => ({ id: p.pointId, vector: vectors[idx], payload: p.payload }));
+      const client = getQdrantClient();
+      await client.upsert(COLLECTION_NAME, { wait: true, points });
+      uploaded += prepared.length;
+    } catch (err: any) {
+      log(`Batch people upsert failed, falling back to individual: ${err.message}`, "qdrant");
+      for (const p of prepared) {
+        try {
+          const vector = await generateEmbedding(p.text);
+          const client = getQdrantClient();
+          await client.upsert(COLLECTION_NAME, { wait: true, points: [{ id: p.pointId, vector, payload: p.payload }] });
+          uploaded++;
+        } catch (innerErr: any) {
+          errors++;
+          log(`Error uploading person: ${innerErr.message}`, "qdrant");
+        }
+      }
+    }
+
+    qdrantSyncProgress = { uploaded, errors, total, status: "running" };
+    log(`Uploaded ${uploaded}/${total} people to Qdrant`, "qdrant");
   }
 
   log(`People upload complete. ${uploaded} uploaded, ${errors} errors.`, "qdrant");
@@ -997,38 +1090,70 @@ export async function uploadAllCompaniesToQdrant(): Promise<{
 
   log(`Starting Qdrant upload for ${total} companies...`, "qdrant");
 
-  for (const company of companies) {
+  for (let i = 0; i < companies.length; i += BATCH_SIZE) {
     if (qdrantSyncCancelled) {
       log(`Companies sync cancelled after ${uploaded} uploads.`, "qdrant");
       return { uploaded, errors, total };
     }
 
-    try {
-      const companyDetail = await storage.getCompanyByName(company.company);
-      const speakerNames = companyDetail.speakers.map(s => s.name);
-      const eventTitles = companyDetail.events.map(e => e.title);
-      await uploadCompanyToQdrant(company.company, companyDetail.enrichment, speakerNames, eventTitles);
-      uploaded++;
+    const batch = companies.slice(i, i + BATCH_SIZE);
+    const prepared: { text: string; payload: Record<string, any>; pointId: string }[] = [];
 
-      if (uploaded % 50 === 0) {
-        log(`Uploaded ${uploaded}/${total} companies to Qdrant`, "qdrant");
+    for (const company of batch) {
+      try {
+        const companyDetail = await storage.getCompanyByName(company.company);
+        const speakerNames = companyDetail.speakers.map(s => s.name);
+        const eventTitles = companyDetail.events.map(e => e.title);
+        const text = buildCompanyVectorizableText(company.company, companyDetail.enrichment, speakerNames, eventTitles);
+        const payload = buildCompanyPayload(company.company, companyDetail.enrichment, speakerNames, eventTitles);
+        const pointId = generateDeterministicId(`company:${company.company}`);
+        prepared.push({ text, payload, pointId });
+      } catch (err: any) {
+        errors++;
+        log(`Error preparing company ${company.company}: ${err.message}`, "qdrant");
       }
-    } catch (err: any) {
-      errors++;
-      log(`Error uploading company ${company.company} to Qdrant: ${err.message}`, "qdrant");
     }
+
+    if (prepared.length === 0) continue;
+
+    try {
+      const vectors = await generateEmbeddingsBatch(prepared.map(p => p.text));
+      if (vectors.length !== prepared.length) {
+        throw new Error(`Embedding count mismatch: got ${vectors.length}, expected ${prepared.length}`);
+      }
+      const points = prepared.map((p, idx) => ({ id: p.pointId, vector: vectors[idx], payload: p.payload }));
+      const client = getQdrantClient();
+      await client.upsert(COLLECTION_NAME, { wait: true, points });
+      uploaded += prepared.length;
+    } catch (err: any) {
+      log(`Batch company upsert failed, falling back to individual: ${err.message}`, "qdrant");
+      for (const p of prepared) {
+        try {
+          const vector = await generateEmbedding(p.text);
+          const client = getQdrantClient();
+          await client.upsert(COLLECTION_NAME, { wait: true, points: [{ id: p.pointId, vector, payload: p.payload }] });
+          uploaded++;
+        } catch (innerErr: any) {
+          errors++;
+          log(`Error uploading company: ${innerErr.message}`, "qdrant");
+        }
+      }
+    }
+
+    qdrantSyncProgress = { uploaded, errors, total, status: "running" };
+    log(`Uploaded ${uploaded}/${total} companies to Qdrant`, "qdrant");
   }
 
   log(`Companies upload complete. ${uploaded} uploaded, ${errors} errors.`, "qdrant");
   return { uploaded, errors, total };
 }
 
-export async function uploadAllToQdrant(): Promise<{
+export async function uploadAllToQdrant(forceAll: boolean = false): Promise<{
   uploaded: number;
   errors: number;
   total: number;
 }> {
-  const result = await uploadAllEventsToQdrant();
+  const result = await uploadAllEventsToQdrant(forceAll);
 
   lastQdrantSyncResult = {
     ...result,
@@ -1038,7 +1163,7 @@ export async function uploadAllToQdrant(): Promise<{
   return result;
 }
 
-export async function uploadAllEntitiesToQdrant(): Promise<{
+export async function uploadAllEntitiesToQdrant(forceAll: boolean = false): Promise<{
   events: { uploaded: number; errors: number; total: number };
   people: { uploaded: number; errors: number; total: number };
   companies: { uploaded: number; errors: number; total: number };
@@ -1049,19 +1174,40 @@ export async function uploadAllEntitiesToQdrant(): Promise<{
 
   qdrantSyncRunning = true;
   qdrantSyncCancelled = false;
+  qdrantSyncProgress = { uploaded: 0, errors: 0, total: 0, status: "running" };
 
   try {
     qdrantClient = null;
     await ensureCollection();
 
-    const eventsResult = await uploadAllEventsInternal();
+    const eventsResult = await uploadAllEventsInternal(forceAll);
+
+    const baseUploaded = eventsResult.uploaded;
+    const baseErrors = eventsResult.errors;
+    const baseTotal = eventsResult.total;
+
+    qdrantSyncProgress = { uploaded: baseUploaded, errors: baseErrors, total: baseTotal, status: "running" };
+
     const peopleResult = await uploadAllPeopleToQdrant();
+    qdrantSyncProgress = {
+      uploaded: baseUploaded + peopleResult.uploaded,
+      errors: baseErrors + peopleResult.errors,
+      total: baseTotal + peopleResult.total,
+      status: "running",
+    };
+
     const companiesResult = await uploadAllCompaniesToQdrant();
 
+    const totalUploaded = baseUploaded + peopleResult.uploaded + companiesResult.uploaded;
+    const totalErrors = baseErrors + peopleResult.errors + companiesResult.errors;
+    const totalAll = baseTotal + peopleResult.total + companiesResult.total;
+
+    qdrantSyncProgress = { uploaded: totalUploaded, errors: totalErrors, total: totalAll, status: "completed" };
+
     lastQdrantSyncResult = {
-      uploaded: eventsResult.uploaded + peopleResult.uploaded + companiesResult.uploaded,
-      errors: eventsResult.errors + peopleResult.errors + companiesResult.errors,
-      total: eventsResult.total + peopleResult.total + companiesResult.total,
+      uploaded: totalUploaded,
+      errors: totalErrors,
+      total: totalAll,
       syncedAt: new Date().toISOString(),
     };
 

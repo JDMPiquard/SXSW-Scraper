@@ -772,7 +772,7 @@ export async function registerRoutes(
     }
   });
 
-  app.post("/api/qdrant/upload-all", async (_req, res) => {
+  app.post("/api/qdrant/upload-all", async (req, res) => {
     try {
       if (!isQdrantConfigured()) {
         return res.status(400).json({
@@ -782,10 +782,11 @@ export async function registerRoutes(
       if (isQdrantSyncRunning()) {
         return res.status(409).json({ message: "Qdrant sync is already running." });
       }
-      uploadAllToQdrant().catch((err) => {
+      const forceAll = req.body?.forceAll === true;
+      uploadAllToQdrant(forceAll).catch((err) => {
         console.error("Qdrant background sync error:", err.message);
       });
-      res.json({ message: "Qdrant sync started in background.", running: true });
+      res.json({ message: `Qdrant ${forceAll ? "full resync" : "incremental sync"} started in background.`, running: true });
     } catch (err: any) {
       res.status(500).json({ message: err.message });
     }
@@ -853,7 +854,7 @@ export async function registerRoutes(
     }
   });
 
-  app.post("/api/qdrant/upload-all-entities", async (_req, res) => {
+  app.post("/api/qdrant/upload-all-entities", async (req, res) => {
     try {
       if (!isQdrantConfigured()) {
         return res.status(400).json({
@@ -863,10 +864,11 @@ export async function registerRoutes(
       if (isQdrantSyncRunning()) {
         return res.status(409).json({ message: "Qdrant sync is already running." });
       }
-      uploadAllEntitiesToQdrant().catch((err) => {
+      const forceAll = req.body?.forceAll === true;
+      uploadAllEntitiesToQdrant(forceAll).catch((err) => {
         console.error("Qdrant full entities sync error:", err.message);
       });
-      res.json({ message: "Qdrant full entity upload (events + people + companies) started in background.", running: true });
+      res.json({ message: `Qdrant full entity upload ${forceAll ? "(full resync)" : "(new only)"} started in background.`, running: true });
     } catch (err: any) {
       res.status(500).json({ message: err.message });
     }

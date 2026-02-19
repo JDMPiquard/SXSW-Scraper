@@ -30,6 +30,7 @@ import {
   Globe,
   Zap,
   FileUp,
+  RefreshCw,
 } from "lucide-react";
 import type { SxswEvent, ScrapeJob } from "@shared/schema";
 import { useState, useEffect, useRef } from "react";
@@ -578,9 +579,11 @@ export default function Dashboard() {
 
   const [qdrantSyncModalOpen, setQdrantSyncModalOpen] = useState(false);
   const [qdrantSyncTypes, setQdrantSyncTypes] = useState<Set<string>>(new Set(["events", "speakers", "companies"]));
+  const [qdrantSyncMode, setQdrantSyncMode] = useState<"new" | "full">("new");
 
   const qdrantUploadMutation = useMutation({
-    mutationFn: async (types: Set<string>) => {
+    mutationFn: async ({ types, forceAll }: { types: Set<string>; forceAll: boolean }) => {
+      const body = forceAll ? { forceAll: true } : {};
       const hasAll = types.has("events") && types.has("speakers") && types.has("companies");
       let endpoint = "/api/qdrant/upload-all-entities";
       if (hasAll) {
@@ -593,20 +596,21 @@ export default function Dashboard() {
         endpoint = "/api/qdrant/upload-companies";
       } else {
         const calls: Promise<Response>[] = [];
-        if (types.has("events")) calls.push(apiRequest("POST", "/api/qdrant/upload-all"));
-        if (types.has("speakers")) calls.push(apiRequest("POST", "/api/qdrant/upload-people"));
-        if (types.has("companies")) calls.push(apiRequest("POST", "/api/qdrant/upload-companies"));
+        if (types.has("events")) calls.push(apiRequest("POST", "/api/qdrant/upload-all", body));
+        if (types.has("speakers")) calls.push(apiRequest("POST", "/api/qdrant/upload-people", body));
+        if (types.has("companies")) calls.push(apiRequest("POST", "/api/qdrant/upload-companies", body));
         await Promise.all(calls);
         return { message: "Sync started", running: true };
       }
-      const res = await apiRequest("POST", endpoint);
+      const res = await apiRequest("POST", endpoint, body);
       return (await res.json()) as { message: string; running: boolean };
     },
     onSuccess: () => {
       const labels = Array.from(qdrantSyncTypes).join(", ");
+      const modeLabel = qdrantSyncMode === "full" ? "Full resync" : "New data sync";
       toast({
         title: "Qdrant Sync Started",
-        description: `Syncing ${labels} in the background.`,
+        description: `${modeLabel}: syncing ${labels} in the background.`,
       });
       setQdrantSyncModalOpen(false);
       queryClient.invalidateQueries({ queryKey: ["/api/qdrant/progress"] });
@@ -1645,48 +1649,84 @@ export default function Dashboard() {
           <DialogHeader>
             <DialogTitle data-testid="qdrant-sync-modal-title">Sync to Qdrant</DialogTitle>
             <DialogDescription>
-              Select which data types to vectorize and upload to Qdrant for AI search.
+              Select sync mode and which data types to vectorize and upload.
             </DialogDescription>
           </DialogHeader>
-          <div className="space-y-2 py-2">
-            {([
-              { key: "events", label: "Events", icon: Calendar, count: stats?.totalEvents || 0 },
-              { key: "speakers", label: "Speakers", icon: Users, count: stats?.uniquePresenters || 0 },
-              { key: "companies", label: "Companies", icon: Building2, count: stats?.uniqueCompanies || 0 },
-            ] as const).map((item) => {
-              const selected = qdrantSyncTypes.has(item.key);
-              return (
-                <button
-                  key={item.key}
-                  onClick={() => {
-                    setQdrantSyncTypes((prev) => {
-                      const next = new Set(prev);
-                      if (next.has(item.key)) {
-                        next.delete(item.key);
-                      } else {
-                        next.add(item.key);
-                      }
-                      return next;
-                    });
-                  }}
-                  className={`w-full flex items-center gap-3 px-4 py-3 rounded-md border transition-colors ${
-                    selected
-                      ? "border-primary bg-primary/5"
-                      : "border-border"
-                  }`}
-                  data-testid={`toggle-qdrant-sync-${item.key}`}
-                >
-                  <div className={`w-5 h-5 rounded border flex items-center justify-center transition-colors ${
-                    selected ? "bg-primary border-primary" : "border-muted-foreground/30"
-                  }`}>
-                    {selected && <CheckCircle2 className="w-4 h-4 text-primary-foreground" />}
-                  </div>
-                  <item.icon className="w-4 h-4 text-muted-foreground" />
-                  <span className="text-sm font-medium flex-1 text-left">{item.label}</span>
-                  <Badge variant="secondary">{item.count}</Badge>
-                </button>
-              );
-            })}
+          <div className="space-y-4 py-2">
+            <div className="space-y-1">
+              <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Sync Mode</p>
+              <div className="grid grid-cols-2 gap-2">
+                {([
+                  { key: "new" as const, label: "New Only", desc: "Only unsynced data", icon: Upload },
+                  { key: "full" as const, label: "Full Resync", desc: "Re-vectorize everything", icon: RefreshCw },
+                ]).map((mode) => {
+                  const active = qdrantSyncMode === mode.key;
+                  return (
+                    <button
+                      key={mode.key}
+                      onClick={() => setQdrantSyncMode(mode.key)}
+                      className={`flex flex-col items-center gap-1 px-3 py-3 rounded-md border transition-colors ${
+                        active ? "border-primary bg-primary/5" : "border-border"
+                      }`}
+                      data-testid={`toggle-qdrant-mode-${mode.key}`}
+                    >
+                      <mode.icon className={`w-4 h-4 ${active ? "text-primary" : "text-muted-foreground"}`} />
+                      <span className="text-sm font-medium">{mode.label}</span>
+                      <span className="text-xs text-muted-foreground">{mode.desc}</span>
+                    </button>
+                  );
+                })}
+              </div>
+              {qdrantSyncMode === "full" && (
+                <p className="text-xs text-amber-600 dark:text-amber-400 mt-1">
+                  Full resync will re-embed and update all records with latest enrichment data. Uses deterministic IDs so no duplicates will be created.
+                </p>
+              )}
+            </div>
+
+            <div className="space-y-1">
+              <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Data Types</p>
+              <div className="space-y-2">
+                {([
+                  { key: "events", label: "Events", icon: Calendar, count: stats?.totalEvents || 0 },
+                  { key: "speakers", label: "Speakers", icon: Users, count: stats?.uniquePresenters || 0 },
+                  { key: "companies", label: "Companies", icon: Building2, count: stats?.uniqueCompanies || 0 },
+                ] as const).map((item) => {
+                  const selected = qdrantSyncTypes.has(item.key);
+                  return (
+                    <button
+                      key={item.key}
+                      onClick={() => {
+                        setQdrantSyncTypes((prev) => {
+                          const next = new Set(prev);
+                          if (next.has(item.key)) {
+                            next.delete(item.key);
+                          } else {
+                            next.add(item.key);
+                          }
+                          return next;
+                        });
+                      }}
+                      className={`w-full flex items-center gap-3 px-4 py-3 rounded-md border transition-colors ${
+                        selected
+                          ? "border-primary bg-primary/5"
+                          : "border-border"
+                      }`}
+                      data-testid={`toggle-qdrant-sync-${item.key}`}
+                    >
+                      <div className={`w-5 h-5 rounded border flex items-center justify-center transition-colors ${
+                        selected ? "bg-primary border-primary" : "border-muted-foreground/30"
+                      }`}>
+                        {selected && <CheckCircle2 className="w-4 h-4 text-primary-foreground" />}
+                      </div>
+                      <item.icon className="w-4 h-4 text-muted-foreground" />
+                      <span className="text-sm font-medium flex-1 text-left">{item.label}</span>
+                      <Badge variant="secondary">{item.count}</Badge>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
           </div>
           <DialogFooter>
             <Button
@@ -1697,16 +1737,18 @@ export default function Dashboard() {
               Cancel
             </Button>
             <Button
-              onClick={() => qdrantUploadMutation.mutate(new Set(qdrantSyncTypes))}
+              onClick={() => qdrantUploadMutation.mutate({ types: new Set(qdrantSyncTypes), forceAll: qdrantSyncMode === "full" })}
               disabled={qdrantSyncTypes.size === 0 || qdrantUploadMutation.isPending}
               data-testid="button-qdrant-sync-confirm"
             >
               {qdrantUploadMutation.isPending ? (
                 <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+              ) : qdrantSyncMode === "full" ? (
+                <RefreshCw className="w-4 h-4 mr-2" />
               ) : (
                 <Database className="w-4 h-4 mr-2" />
               )}
-              Sync {qdrantSyncTypes.size === 3 ? "All" : `${qdrantSyncTypes.size} type${qdrantSyncTypes.size !== 1 ? "s" : ""}`}
+              {qdrantSyncMode === "full" ? "Full Resync" : "Sync New"} {qdrantSyncTypes.size === 3 ? "All" : `${qdrantSyncTypes.size} type${qdrantSyncTypes.size !== 1 ? "s" : ""}`}
             </Button>
           </DialogFooter>
         </DialogContent>
