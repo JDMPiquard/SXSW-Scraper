@@ -6,6 +6,8 @@ import { storage } from "./storage";
 import { searchQdrant, rerankWithCloudflare, isQdrantConfigured, isRerankConfigured } from "./qdrant";
 import { qdrantFilterableFields } from "./event-document-config";
 import { optionalAuth } from "./stytch";
+import { runItineraryAgent } from "./agent/itinerary-agent";
+import type { ItineraryRequest } from "./agent/types";
 
 const saveSpeakerSchema = z.object({
   speakerName: z.string().min(1).max(500),
@@ -1183,6 +1185,76 @@ export function registerMobileRoutes(app: Express): void {
       res.json({ saved });
     } catch (err: any) {
       res.status(500).json({ message: err.message });
+    }
+  });
+
+  const itineraryProfileSchema = z.object({
+    name: z.string().max(200).optional(),
+    role: z.string().max(200).optional(),
+    company: z.string().max(200).optional(),
+    bio: z.string().max(2000).optional(),
+    interests: z.array(z.string().max(200)).max(50).optional(),
+    preferredTracks: z.array(z.string().max(200)).max(30).optional(),
+    preferredEventTypes: z.array(z.string().max(200)).max(20).optional(),
+    preferredTags: z.array(z.string().max(200)).max(50).optional(),
+    primaryGoals: z.array(z.string().max(500)).max(20).optional(),
+    networkingPreference: z.string().max(200).optional(),
+    scheduleStyle: z.string().max(200).optional(),
+    experienceLevel: z.string().max(200).optional(),
+    attendeeType: z.string().max(200).optional(),
+  });
+
+  const itineraryRequestSchema = z.object({
+    userProfileId: z.string().max(200).optional(),
+    additionalInstructions: z.string().max(2000).optional(),
+    dates: z.array(z.string().regex(/^\d{4}-\d{2}-\d{2}$/)).max(15).optional(),
+    maxEventsPerDay: z.number().int().min(1).max(15).optional(),
+    preferredStartTime: z.string().max(20).optional(),
+    preferredEndTime: z.string().max(20).optional(),
+    excludeEventIds: z.array(z.string().max(200)).max(200).optional(),
+    profile: itineraryProfileSchema.optional(),
+  });
+
+  app.post("/api/mobile/itinerary/generate", optionalAuth, async (req, res) => {
+    try {
+      if (!isQdrantConfigured()) {
+        return res.status(503).json({
+          message: "Itinerary generation requires Qdrant vector search to be configured.",
+        });
+      }
+
+      const parsed = itineraryRequestSchema.safeParse(req.body || {});
+      if (!parsed.success) {
+        return res.status(400).json({
+          message: "Invalid request body",
+          errors: parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`),
+        });
+      }
+
+      const body = parsed.data;
+
+      const itineraryRequest: ItineraryRequest = {
+        userProfileId: req.auth?.profile?.id || body.userProfileId,
+        additionalInstructions: body.additionalInstructions,
+        dates: body.dates,
+        maxEventsPerDay: body.maxEventsPerDay,
+        preferredStartTime: body.preferredStartTime,
+        preferredEndTime: body.preferredEndTime,
+        excludeEventIds: body.excludeEventIds,
+        profile: body.profile,
+      };
+
+      if (!itineraryRequest.userProfileId && !itineraryRequest.profile) {
+        return res.status(400).json({
+          message: "Either authenticate with a user profile or provide a 'profile' object in the request body.",
+        });
+      }
+
+      await runItineraryAgent(itineraryRequest, res);
+    } catch (err: any) {
+      if (!res.headersSent) {
+        res.status(500).json({ message: err.message || "Internal server error" });
+      }
     }
   });
 }

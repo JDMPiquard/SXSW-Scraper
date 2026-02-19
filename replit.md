@@ -105,6 +105,33 @@ See `MOBILE_API_INTEGRATION_GUIDE.md` for full integration documentation with re
 - `POST /api/mobile/ai-search` - AI-powered semantic search
 - `POST /api/mobile/llm` - Direct LLM proxy
 
+## Agentic Itinerary Builder
+
+### Architecture
+Located in `server/agent/` with clean separation of concerns:
+- **`config.ts`** — Model settings, schedule parameters, search thresholds, PostHog config
+- **`types.ts`** — TypeScript types for itinerary events, schedule gaps, streaming messages, requests
+- **`prompts.ts`** — System prompt and user context builder for the agent
+- **`tools.ts`** — Claude tool definitions (semantic_search, add_events_to_itinerary, find_schedule_gaps, get_event_details)
+- **`itinerary-agent.ts`** — Main orchestration loop with Qdrant integration, Claude tool-calling, PostHog tracing, and NDJSON streaming
+
+### How It Works
+1. Receives user profile (from DB or inline) with interests, goals, preferred tracks/event types
+2. Builds context prompt from profile and schedule parameters
+3. Runs Claude in a tool-calling loop (max 12 iterations):
+   - Claude calls `semantic_search` → executes Qdrant vector search with optional Cloudflare reranking
+   - Claude evaluates results and calls `add_events_to_itinerary` with personalized reasoning + goals
+   - Claude calls `find_schedule_gaps` to identify empty time slots
+   - Claude searches for gap-filling events and repeats
+4. Each step streams NDJSON messages for real-time frontend updates
+5. All Claude generations are captured in PostHog with `$ai_generation` events
+
+### API Endpoint
+- `POST /api/mobile/itinerary/generate` — Streams NDJSON response
+  - Accepts authenticated user (via auth middleware) or inline profile
+  - Body: `{ profile?, additionalInstructions?, dates?, maxEventsPerDay?, preferredStartTime?, preferredEndTime?, excludeEventIds? }`
+  - Response: Newline-delimited JSON with types: `status`, `event_added`, `gap_identified`, `search_started`, `search_results`, `error`, `complete`
+
 ### Frontend Pages
 - `/login` - Email magic link login form
 - `/authenticate` - Callback page that handles magic link token validation
