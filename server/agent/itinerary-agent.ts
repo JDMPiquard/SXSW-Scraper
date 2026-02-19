@@ -31,6 +31,9 @@ function getClient(): Anthropic {
 function sendStreamMessage(res: Response, msg: StreamMessage): void {
   try {
     res.write(JSON.stringify(msg) + "\n");
+    if (typeof (res as any).flush === "function") {
+      (res as any).flush();
+    }
   } catch {
   }
 }
@@ -439,10 +442,16 @@ export async function runItineraryAgent(
 
   res.writeHead(200, {
     "Content-Type": "application/x-ndjson",
-    "Cache-Control": "no-cache",
+    "Transfer-Encoding": "chunked",
+    "Cache-Control": "no-cache, no-transform",
     Connection: "keep-alive",
+    "X-Accel-Buffering": "no",
     "X-Trace-Id": traceId,
   });
+  res.flushHeaders();
+  if (res.socket) {
+    res.socket.setNoDelay(true);
+  }
 
   sendStreamMessage(res, {
     type: "status",
