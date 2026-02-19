@@ -900,7 +900,7 @@ export async function registerRoutes(
         });
       }
 
-      const { query, limit, tracks, eventTypes, tags, dates, venues, source, rerank } = req.body;
+      const { query, limit, tracks, eventTypes, tags, dates, venues, source, rerank, docTypes } = req.body;
       if (!query || typeof query !== "string") {
         return res.status(400).json({ message: "query is required" });
       }
@@ -920,6 +920,7 @@ export async function registerRoutes(
           dates,
           venueBuildings: venues,
           source,
+          docTypes: docTypes && Array.isArray(docTypes) ? docTypes : undefined,
         });
       } catch (searchErr: any) {
         console.error("Qdrant search failed:", searchErr.message);
@@ -943,33 +944,118 @@ export async function registerRoutes(
 
       const enrichedResults = [];
       for (const result of results) {
-        const eventId = result.payload?.event_id;
-        if (eventId) {
-          try {
-            const event = await storage.getEventByEventId(eventId);
-            if (event) {
-              const enriched = await enrichEventSpeakers(event);
+        const docType = result.payload?.doc_type || "event";
+
+        if (docType === "event") {
+          const eventId = result.payload?.event_id;
+          if (eventId) {
+            try {
+              const event = await storage.getEventByEventId(eventId);
+              if (event) {
+                const enriched = await enrichEventSpeakers(event);
+                enrichedResults.push({
+                  score: result.score,
+                  originalScore: (result as any).originalScore,
+                  docType: "event",
+                  event: enriched,
+                });
+              } else {
+                enrichedResults.push({
+                  score: result.score,
+                  originalScore: (result as any).originalScore,
+                  docType: "event",
+                  event: null,
+                  payload: result.payload,
+                });
+              }
+            } catch {
               enrichedResults.push({
                 score: result.score,
                 originalScore: (result as any).originalScore,
-                event: enriched,
-              });
-            } else {
-              enrichedResults.push({
-                score: result.score,
-                originalScore: (result as any).originalScore,
+                docType: "event",
                 event: null,
                 payload: result.payload,
               });
             }
-          } catch {
+          } else {
             enrichedResults.push({
               score: result.score,
               originalScore: (result as any).originalScore,
+              docType: "event",
               event: null,
               payload: result.payload,
             });
           }
+        } else if (docType === "person") {
+          const personName = result.payload?.person_name;
+          let personData = null;
+          if (personName) {
+            try {
+              const presenterDetail = await storage.getPresenterByName(personName);
+              personData = {
+                name: personName,
+                title: presenterDetail.speaker?.title || result.payload?.title || "",
+                company: presenterDetail.speaker?.company || result.payload?.company || "",
+                imageUrl: presenterDetail.speaker?.imageUrl || result.payload?.image_url || "",
+                bio: presenterDetail.speaker?.bio || result.payload?.bio || "",
+                eventCount: presenterDetail.events?.length || result.payload?.event_count || 0,
+                enrichedSummary: result.payload?.enriched_summary || "",
+                enrichedLocation: result.payload?.enriched_location || "",
+                enrichedKeyInterests: result.payload?.enriched_key_interests || "",
+              };
+            } catch {
+              personData = {
+                name: personName,
+                title: result.payload?.title || "",
+                company: result.payload?.company || "",
+                imageUrl: result.payload?.image_url || "",
+                bio: result.payload?.bio || "",
+                eventCount: result.payload?.event_count || 0,
+                enrichedSummary: result.payload?.enriched_summary || "",
+                enrichedLocation: result.payload?.enriched_location || "",
+                enrichedKeyInterests: result.payload?.enriched_key_interests || "",
+              };
+            }
+          }
+          enrichedResults.push({
+            score: result.score,
+            originalScore: (result as any).originalScore,
+            docType: "person",
+            person: personData,
+            payload: result.payload,
+          });
+        } else if (docType === "company") {
+          const companyName = result.payload?.company_name;
+          let companyData = null;
+          if (companyName) {
+            try {
+              const companyDetail = await storage.getCompanyByName(companyName);
+              companyData = {
+                name: companyName,
+                speakerCount: companyDetail.speakers?.length || result.payload?.speaker_count || 0,
+                eventCount: companyDetail.events?.length || result.payload?.event_count || 0,
+                companySummary: result.payload?.company_summary || "",
+                companyLocation: result.payload?.company_location || "",
+                companyWebsite: result.payload?.company_website || "",
+              };
+            } catch {
+              companyData = {
+                name: companyName,
+                speakerCount: result.payload?.speaker_count || 0,
+                eventCount: result.payload?.event_count || 0,
+                companySummary: result.payload?.company_summary || "",
+                companyLocation: result.payload?.company_location || "",
+                companyWebsite: result.payload?.company_website || "",
+              };
+            }
+          }
+          enrichedResults.push({
+            score: result.score,
+            originalScore: (result as any).originalScore,
+            docType: "company",
+            company: companyData,
+            payload: result.payload,
+          });
         }
       }
 
