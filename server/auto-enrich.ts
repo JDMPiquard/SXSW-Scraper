@@ -11,14 +11,30 @@ async function delay(ms: number) {
 
 let enrichmentRunning = false;
 
+interface EnrichmentErrorDetail {
+  item: string;
+  type: "speaker" | "company";
+  error: string;
+  timestamp: string;
+}
+
 interface EnrichmentProgress {
-  phase: "idle" | "scanning" | "speakers" | "companies" | "complete";
+  phase: "idle" | "scanning" | "speakers" | "companies" | "complete" | "error";
   speakersEnriched: number;
   companiesEnriched: number;
   totalSpeakers: number;
   totalCompanies: number;
   errors: number;
   types: string[];
+  currentItem: string | null;
+  startedAt: string | null;
+  completedAt: string | null;
+  lastError: string | null;
+  errorDetails: EnrichmentErrorDetail[];
+  perplexityCallsMade: number;
+  perplexityCallsSucceeded: number;
+  perplexityCallsFailed: number;
+  message: string | null;
 }
 
 let enrichmentProgress: EnrichmentProgress = {
@@ -29,6 +45,15 @@ let enrichmentProgress: EnrichmentProgress = {
   totalCompanies: 0,
   errors: 0,
   types: [],
+  currentItem: null,
+  startedAt: null,
+  completedAt: null,
+  lastError: null,
+  errorDetails: [],
+  perplexityCallsMade: 0,
+  perplexityCallsSucceeded: 0,
+  perplexityCallsFailed: 0,
+  message: null,
 };
 
 export function isEnrichmentRunning(): boolean {
@@ -59,7 +84,15 @@ export async function runAutoEnrich(options?: {
   errors: number;
 }> {
   if (!isPerplexityConfigured()) {
-    log("Perplexity API not configured — skipping auto-enrichment", "enrichment");
+    const msg = "Perplexity API key is not configured — cannot run enrichment";
+    log(msg, "enrichment");
+    enrichmentProgress = {
+      ...enrichmentProgress,
+      phase: "error",
+      message: msg,
+      lastError: msg,
+      completedAt: new Date().toISOString(),
+    };
     return { speakersEnriched: 0, companiesEnriched: 0, totalUnenrichedSpeakers: 0, totalUnenrichedCompanies: 0, errors: 0 };
   }
 
@@ -69,6 +102,7 @@ export async function runAutoEnrich(options?: {
 
   enrichmentRunning = true;
   const limit = options?.limit;
+  const startTime = new Date().toISOString();
 
   enrichmentProgress = {
     phase: "scanning",
@@ -78,6 +112,15 @@ export async function runAutoEnrich(options?: {
     totalCompanies: 0,
     errors: 0,
     types: enrichTypes,
+    currentItem: null,
+    startedAt: startTime,
+    completedAt: null,
+    lastError: null,
+    errorDetails: [],
+    perplexityCallsMade: 0,
+    perplexityCallsSucceeded: 0,
+    perplexityCallsFailed: 0,
+    message: "Scanning database for unenriched entries...",
   };
 
   const typesLabel = enrichTypes.join(", ");
@@ -94,108 +137,173 @@ export async function runAutoEnrich(options?: {
   let totalUnenrichedSpeakers = 0;
   let totalUnenrichedCompanies = 0;
 
-  if (doSpeakers) {
-    const presenters = await storage.getAllPresenters();
-    const unenrichedSpeakers: { name: string; company?: string }[] = [];
+  try {
+    if (doSpeakers) {
+      const presenters = await storage.getAllPresenters();
+      const unenrichedSpeakers: { name: string; company?: string }[] = [];
 
-    for (const p of presenters) {
-      const existing = await storage.getSpeakerEnrichment(p.name, p.company || undefined);
-      if (!existing) {
-        unenrichedSpeakers.push({ name: p.name, company: p.company });
-      }
-    }
+      enrichmentProgress.message = `Scanning ${presenters.length} presenters for unenriched entries...`;
 
-    totalUnenrichedSpeakers = unenrichedSpeakers.length;
-    enrichmentProgress.totalSpeakers = totalUnenrichedSpeakers;
-    enrichmentProgress.phase = "speakers";
-    log(`Found ${totalUnenrichedSpeakers} unenriched speakers to process`, "enrichment");
-
-    for (let i = 0; i < unenrichedSpeakers.length; i += ENRICHMENT_BATCH_SIZE) {
-      if (limit && totalProcessed >= limit) break;
-
-      const batch = unenrichedSpeakers.slice(i, i + ENRICHMENT_BATCH_SIZE);
-
-      for (const speaker of batch) {
-        if (limit && totalProcessed >= limit) break;
-
-        try {
-          await enrichSpeaker(speaker.name, speaker.company);
-          speakersEnriched++;
-          totalProcessed++;
-          enrichmentProgress.speakersEnriched = speakersEnriched;
-          if (speakersEnriched % 10 === 0) {
-            log(`Enriched ${speakersEnriched}/${totalUnenrichedSpeakers} speakers`, "enrichment");
-          }
-        } catch (err: any) {
-          errors++;
-          totalProcessed++;
-          enrichmentProgress.errors = errors;
-          log(`Failed to enrich speaker ${speaker.name}: ${err.message}`, "enrichment");
+      for (const p of presenters) {
+        const existing = await storage.getSpeakerEnrichment(p.name, p.company || undefined);
+        if (!existing) {
+          unenrichedSpeakers.push({ name: p.name, company: p.company });
         }
       }
 
-      if (i + ENRICHMENT_BATCH_SIZE < unenrichedSpeakers.length) {
-        await delay(ENRICHMENT_BATCH_DELAY);
+      totalUnenrichedSpeakers = unenrichedSpeakers.length;
+      enrichmentProgress.totalSpeakers = totalUnenrichedSpeakers;
+      enrichmentProgress.phase = "speakers";
+      enrichmentProgress.message = `Found ${totalUnenrichedSpeakers} unenriched speakers — starting Perplexity API calls...`;
+      log(`Found ${totalUnenrichedSpeakers} unenriched speakers to process`, "enrichment");
+
+      if (totalUnenrichedSpeakers === 0) {
+        enrichmentProgress.message = "All speakers already enriched — no Perplexity API calls needed";
+        log("All speakers already enriched", "enrichment");
       }
-    }
 
-    log(`Speaker enrichment complete: ${speakersEnriched} enriched, ${errors} errors`, "enrichment");
-  }
-
-  if (doCompanies) {
-    const companies = await storage.getAllCompanies();
-    const unenrichedCompanies: { company: string }[] = [];
-
-    for (const c of companies) {
-      const enrichments = await storage.getCompanyEnrichments(c.company);
-      const hasCompanyData = enrichments.some((e) => e.companySummary);
-      if (!hasCompanyData) {
-        unenrichedCompanies.push({ company: c.company });
-      }
-    }
-
-    totalUnenrichedCompanies = unenrichedCompanies.length;
-    enrichmentProgress.totalCompanies = totalUnenrichedCompanies;
-    enrichmentProgress.phase = "companies";
-    log(`Found ${totalUnenrichedCompanies} unenriched companies to process`, "enrichment");
-
-    for (let i = 0; i < unenrichedCompanies.length; i += ENRICHMENT_BATCH_SIZE) {
-      if (limit && totalProcessed >= limit) break;
-
-      const batch = unenrichedCompanies.slice(i, i + ENRICHMENT_BATCH_SIZE);
-
-      for (const comp of batch) {
+      for (let i = 0; i < unenrichedSpeakers.length; i += ENRICHMENT_BATCH_SIZE) {
         if (limit && totalProcessed >= limit) break;
 
-        try {
-          await enrichCompany(comp.company);
-          companiesEnriched++;
-          totalProcessed++;
-          enrichmentProgress.companiesEnriched = companiesEnriched;
-          if (companiesEnriched % 10 === 0) {
-            log(`Enriched ${companiesEnriched}/${totalUnenrichedCompanies} companies`, "enrichment");
+        const batch = unenrichedSpeakers.slice(i, i + ENRICHMENT_BATCH_SIZE);
+
+        for (const speaker of batch) {
+          if (limit && totalProcessed >= limit) break;
+
+          const itemLabel = speaker.company ? `${speaker.name} (${speaker.company})` : speaker.name;
+          enrichmentProgress.currentItem = itemLabel;
+          enrichmentProgress.message = `Calling Perplexity API for speaker: ${itemLabel}`;
+          log(`[perplexity-call] Enriching speaker: ${itemLabel}`, "enrichment");
+
+          try {
+            enrichmentProgress.perplexityCallsMade++;
+            await enrichSpeaker(speaker.name, speaker.company);
+            speakersEnriched++;
+            totalProcessed++;
+            enrichmentProgress.speakersEnriched = speakersEnriched;
+            enrichmentProgress.perplexityCallsSucceeded++;
+            enrichmentProgress.message = `Successfully enriched speaker: ${itemLabel} (${speakersEnriched}/${totalUnenrichedSpeakers})`;
+            log(`[perplexity-ok] Enriched speaker ${speakersEnriched}/${totalUnenrichedSpeakers}: ${itemLabel}`, "enrichment");
+          } catch (err: any) {
+            errors++;
+            totalProcessed++;
+            enrichmentProgress.errors = errors;
+            enrichmentProgress.perplexityCallsFailed++;
+            enrichmentProgress.lastError = `Speaker "${itemLabel}": ${err.message}`;
+            enrichmentProgress.errorDetails.push({
+              item: itemLabel,
+              type: "speaker",
+              error: err.message,
+              timestamp: new Date().toISOString(),
+            });
+            if (enrichmentProgress.errorDetails.length > 50) {
+              enrichmentProgress.errorDetails = enrichmentProgress.errorDetails.slice(-50);
+            }
+            enrichmentProgress.message = `Failed to enrich speaker: ${itemLabel} — ${err.message}`;
+            log(`[perplexity-fail] Failed to enrich speaker ${itemLabel}: ${err.message}`, "enrichment");
           }
-        } catch (err: any) {
-          errors++;
-          totalProcessed++;
-          enrichmentProgress.errors = errors;
-          log(`Failed to enrich company ${comp.company}: ${err.message}`, "enrichment");
+        }
+
+        if (i + ENRICHMENT_BATCH_SIZE < unenrichedSpeakers.length) {
+          enrichmentProgress.message = `Waiting between batches... (${speakersEnriched}/${totalUnenrichedSpeakers} speakers done)`;
+          await delay(ENRICHMENT_BATCH_DELAY);
         }
       }
 
-      if (i + ENRICHMENT_BATCH_SIZE < unenrichedCompanies.length) {
-        await delay(ENRICHMENT_BATCH_DELAY);
+      log(`Speaker enrichment complete: ${speakersEnriched} enriched, ${errors} errors`, "enrichment");
+    }
+
+    if (doCompanies) {
+      const companies = await storage.getAllCompanies();
+      const unenrichedCompanies: { company: string }[] = [];
+
+      enrichmentProgress.message = `Scanning ${companies.length} companies for unenriched entries...`;
+
+      for (const c of companies) {
+        const enrichments = await storage.getCompanyEnrichments(c.company);
+        const hasCompanyData = enrichments.some((e) => e.companySummary);
+        if (!hasCompanyData) {
+          unenrichedCompanies.push({ company: c.company });
+        }
+      }
+
+      totalUnenrichedCompanies = unenrichedCompanies.length;
+      enrichmentProgress.totalCompanies = totalUnenrichedCompanies;
+      enrichmentProgress.phase = "companies";
+      enrichmentProgress.message = `Found ${totalUnenrichedCompanies} unenriched companies — starting Perplexity API calls...`;
+      log(`Found ${totalUnenrichedCompanies} unenriched companies to process`, "enrichment");
+
+      if (totalUnenrichedCompanies === 0) {
+        enrichmentProgress.message = "All companies already enriched — no Perplexity API calls needed";
+        log("All companies already enriched", "enrichment");
+      }
+
+      for (let i = 0; i < unenrichedCompanies.length; i += ENRICHMENT_BATCH_SIZE) {
+        if (limit && totalProcessed >= limit) break;
+
+        const batch = unenrichedCompanies.slice(i, i + ENRICHMENT_BATCH_SIZE);
+
+        for (const comp of batch) {
+          if (limit && totalProcessed >= limit) break;
+
+          enrichmentProgress.currentItem = comp.company;
+          enrichmentProgress.message = `Calling Perplexity API for company: ${comp.company}`;
+          log(`[perplexity-call] Enriching company: ${comp.company}`, "enrichment");
+
+          try {
+            enrichmentProgress.perplexityCallsMade++;
+            await enrichCompany(comp.company);
+            companiesEnriched++;
+            totalProcessed++;
+            enrichmentProgress.companiesEnriched = companiesEnriched;
+            enrichmentProgress.perplexityCallsSucceeded++;
+            enrichmentProgress.message = `Successfully enriched company: ${comp.company} (${companiesEnriched}/${totalUnenrichedCompanies})`;
+            log(`[perplexity-ok] Enriched company ${companiesEnriched}/${totalUnenrichedCompanies}: ${comp.company}`, "enrichment");
+          } catch (err: any) {
+            errors++;
+            totalProcessed++;
+            enrichmentProgress.errors = errors;
+            enrichmentProgress.perplexityCallsFailed++;
+            enrichmentProgress.lastError = `Company "${comp.company}": ${err.message}`;
+            enrichmentProgress.errorDetails.push({
+              item: comp.company,
+              type: "company",
+              error: err.message,
+              timestamp: new Date().toISOString(),
+            });
+            if (enrichmentProgress.errorDetails.length > 50) {
+              enrichmentProgress.errorDetails = enrichmentProgress.errorDetails.slice(-50);
+            }
+            enrichmentProgress.message = `Failed to enrich company: ${comp.company} — ${err.message}`;
+            log(`[perplexity-fail] Failed to enrich company ${comp.company}: ${err.message}`, "enrichment");
+          }
+        }
+
+        if (i + ENRICHMENT_BATCH_SIZE < unenrichedCompanies.length) {
+          enrichmentProgress.message = `Waiting between batches... (${companiesEnriched}/${totalUnenrichedCompanies} companies done)`;
+          await delay(ENRICHMENT_BATCH_DELAY);
+        }
       }
     }
+
+    const summary = `Enrichment complete: ${speakersEnriched} speakers, ${companiesEnriched} companies enriched. ${enrichmentProgress.perplexityCallsMade} Perplexity API calls made (${enrichmentProgress.perplexityCallsSucceeded} succeeded, ${enrichmentProgress.perplexityCallsFailed} failed). ${errors} total errors.`;
+    log(summary, "enrichment");
+
+    enrichmentProgress.phase = "complete";
+    enrichmentProgress.currentItem = null;
+    enrichmentProgress.completedAt = new Date().toISOString();
+    enrichmentProgress.message = summary;
+  } catch (err: any) {
+    const crashMsg = `Enrichment pipeline crashed: ${err.message}`;
+    log(crashMsg, "enrichment");
+    enrichmentProgress.phase = "error";
+    enrichmentProgress.lastError = crashMsg;
+    enrichmentProgress.completedAt = new Date().toISOString();
+    enrichmentProgress.currentItem = null;
+    enrichmentProgress.message = crashMsg;
+  } finally {
+    enrichmentRunning = false;
   }
-
-  log(
-    `Auto-enrichment complete: ${speakersEnriched} speakers, ${companiesEnriched} companies enriched, ${errors} errors`,
-    "enrichment",
-  );
-
-  enrichmentProgress.phase = "complete";
-  enrichmentRunning = false;
 
   return { speakersEnriched, companiesEnriched, totalUnenrichedSpeakers, totalUnenrichedCompanies, errors };
 }

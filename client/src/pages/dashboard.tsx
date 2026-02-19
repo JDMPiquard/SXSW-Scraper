@@ -455,17 +455,40 @@ export default function Dashboard() {
 
   const enrichStatusQuery = useQuery<{
     running: boolean;
-    phase: "idle" | "scanning" | "speakers" | "companies" | "complete";
+    phase: "idle" | "scanning" | "speakers" | "companies" | "complete" | "error";
     speakersEnriched: number;
     companiesEnriched: number;
     totalSpeakers: number;
     totalCompanies: number;
     errors: number;
     types: string[];
+    currentItem: string | null;
+    startedAt: string | null;
+    completedAt: string | null;
+    lastError: string | null;
+    errorDetails: { item: string; type: string; error: string; timestamp: string }[];
+    perplexityCallsMade: number;
+    perplexityCallsSucceeded: number;
+    perplexityCallsFailed: number;
+    message: string | null;
   }>({
     queryKey: ["/api/enrich/status"],
-    refetchInterval: 3000,
+    refetchInterval: (query) => {
+      const data = query.state.data;
+      if (data?.running) return 1500;
+      if (data?.phase === "complete" || data?.phase === "error") return 5000;
+      return 10000;
+    },
   });
+
+  const enrichStatus = enrichStatusQuery.data;
+  const enrichmentVisible = enrichStatus && (enrichStatus.running || enrichStatus.phase === "complete" || enrichStatus.phase === "error");
+
+  useEffect(() => {
+    if (enrichStatus?.phase === "complete" || enrichStatus?.phase === "error") {
+      queryClient.invalidateQueries({ queryKey: ["/api/stats"] });
+    }
+  }, [enrichStatus?.phase]);
 
   const enrichMutation = useMutation({
     mutationFn: ({ limit, types }: { limit?: number; types: string[] }) =>
@@ -751,20 +774,19 @@ export default function Dashboard() {
               <Button
                 variant="outline"
                 onClick={() => setEnrichModalOpen(true)}
-                disabled={enrichStatusQuery.data?.running || enrichMutation.isPending}
+                disabled={enrichStatus?.running || enrichMutation.isPending}
                 data-testid="button-auto-enrich"
               >
-                {enrichStatusQuery.data?.running ? (
+                {enrichStatus?.running ? (
                   <Loader2 className="w-4 h-4 mr-2 animate-spin" />
                 ) : (
                   <Zap className="w-4 h-4 mr-2" />
                 )}
-                {enrichStatusQuery.data?.running
+                {enrichStatus?.running
                   ? (() => {
-                      const s = enrichStatusQuery.data;
-                      if (s.phase === "scanning") return "Scanning...";
-                      if (s.phase === "speakers") return `Speakers ${s.speakersEnriched}/${s.totalSpeakers}`;
-                      if (s.phase === "companies") return `Companies ${s.companiesEnriched}/${s.totalCompanies}`;
+                      if (enrichStatus.phase === "scanning") return "Scanning...";
+                      if (enrichStatus.phase === "speakers") return `Speakers ${enrichStatus.speakersEnriched}/${enrichStatus.totalSpeakers}`;
+                      if (enrichStatus.phase === "companies") return `Companies ${enrichStatus.companiesEnriched}/${enrichStatus.totalCompanies}`;
                       return "Enriching...";
                     })()
                   : "Auto-Enrich"}
@@ -849,45 +871,100 @@ export default function Dashboard() {
       </header>
 
       <main className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6">
-        {enrichStatusQuery.data?.running && enrichStatusQuery.data.phase !== "idle" && (
-          <Card className="p-4 space-y-3">
+        {enrichmentVisible && enrichStatus.phase !== "idle" && (
+          <Card className="p-4 space-y-3" data-testid="enrichment-progress-card">
             <div className="flex items-center justify-between gap-4 flex-wrap">
               <div className="flex items-center gap-2">
-                <Loader2 className="w-4 h-4 animate-spin text-primary" />
+                {enrichStatus.running ? (
+                  <Loader2 className="w-4 h-4 animate-spin text-primary" />
+                ) : enrichStatus.phase === "complete" ? (
+                  <CheckCircle2 className="w-4 h-4 text-green-600 dark:text-green-400" />
+                ) : enrichStatus.phase === "error" ? (
+                  <AlertCircle className="w-4 h-4 text-destructive" />
+                ) : null}
                 <span className="text-sm font-medium">
-                  {enrichStatusQuery.data.phase === "scanning"
+                  {enrichStatus.phase === "scanning"
                     ? "Scanning for unenriched entries..."
-                    : enrichStatusQuery.data.phase === "speakers"
-                    ? "Enriching speakers via Perplexity..."
-                    : enrichStatusQuery.data.phase === "companies"
-                    ? "Enriching companies via Perplexity..."
-                    : "Enrichment complete"}
+                    : enrichStatus.phase === "speakers"
+                    ? "Enriching speakers via Perplexity API"
+                    : enrichStatus.phase === "companies"
+                    ? "Enriching companies via Perplexity API"
+                    : enrichStatus.phase === "complete"
+                    ? "Enrichment complete"
+                    : enrichStatus.phase === "error"
+                    ? "Enrichment failed"
+                    : "Enriching..."}
                 </span>
               </div>
-              <span className="text-sm text-muted-foreground tabular-nums">
-                {enrichStatusQuery.data.phase === "speakers"
-                  ? `${enrichStatusQuery.data.speakersEnriched} / ${enrichStatusQuery.data.totalSpeakers} speakers`
-                  : enrichStatusQuery.data.phase === "companies"
-                  ? `${enrichStatusQuery.data.companiesEnriched} / ${enrichStatusQuery.data.totalCompanies} companies`
-                  : ""}
-              </span>
+              <div className="flex items-center gap-3 flex-wrap">
+                {enrichStatus.perplexityCallsMade > 0 && (
+                  <span className="text-xs text-muted-foreground tabular-nums" data-testid="text-perplexity-calls">
+                    Perplexity calls: {enrichStatus.perplexityCallsSucceeded} ok / {enrichStatus.perplexityCallsFailed} failed / {enrichStatus.perplexityCallsMade} total
+                  </span>
+                )}
+                <span className="text-sm text-muted-foreground tabular-nums">
+                  {(enrichStatus.phase === "speakers" || enrichStatus.phase === "complete" || enrichStatus.phase === "error") && enrichStatus.totalSpeakers > 0
+                    ? `${enrichStatus.speakersEnriched}/${enrichStatus.totalSpeakers} speakers`
+                    : ""}
+                  {(enrichStatus.phase === "companies" || enrichStatus.phase === "complete" || enrichStatus.phase === "error") && enrichStatus.totalCompanies > 0
+                    ? `${enrichStatus.totalSpeakers > 0 && enrichStatus.speakersEnriched > 0 ? " · " : ""}${enrichStatus.companiesEnriched}/${enrichStatus.totalCompanies} companies`
+                    : ""}
+                </span>
+              </div>
             </div>
-            {(enrichStatusQuery.data.phase === "speakers" || enrichStatusQuery.data.phase === "companies") && (
+            {(enrichStatus.phase === "speakers" || enrichStatus.phase === "companies") && (
               <Progress
                 value={
-                  enrichStatusQuery.data.phase === "speakers" && enrichStatusQuery.data.totalSpeakers > 0
-                    ? (enrichStatusQuery.data.speakersEnriched / enrichStatusQuery.data.totalSpeakers) * 100
-                    : enrichStatusQuery.data.phase === "companies" && enrichStatusQuery.data.totalCompanies > 0
-                    ? (enrichStatusQuery.data.companiesEnriched / enrichStatusQuery.data.totalCompanies) * 100
+                  enrichStatus.phase === "speakers" && enrichStatus.totalSpeakers > 0
+                    ? (enrichStatus.speakersEnriched / enrichStatus.totalSpeakers) * 100
+                    : enrichStatus.phase === "companies" && enrichStatus.totalCompanies > 0
+                    ? (enrichStatus.companiesEnriched / enrichStatus.totalCompanies) * 100
                     : 0
                 }
                 className="h-2"
+                data-testid="enrichment-progress-bar"
               />
             )}
-            {enrichStatusQuery.data.errors > 0 && (
-              <p className="text-xs text-destructive flex items-center gap-1">
+            {enrichStatus.currentItem && enrichStatus.running && (
+              <p className="text-xs text-muted-foreground truncate" data-testid="text-enrichment-current">
+                Currently processing: <span className="font-medium">{enrichStatus.currentItem}</span>
+              </p>
+            )}
+            {enrichStatus.message && (
+              <p className="text-xs text-muted-foreground" data-testid="text-enrichment-message">
+                {enrichStatus.message}
+              </p>
+            )}
+            {enrichStatus.startedAt && (
+              <p className="text-xs text-muted-foreground flex items-center gap-1">
+                <Clock className="w-3 h-3" />
+                Started: {new Date(enrichStatus.startedAt).toLocaleTimeString()}
+                {enrichStatus.completedAt && ` · Finished: ${new Date(enrichStatus.completedAt).toLocaleTimeString()}`}
+                {enrichStatus.startedAt && !enrichStatus.completedAt && enrichStatus.running && (() => {
+                  const elapsed = Math.floor((Date.now() - new Date(enrichStatus.startedAt!).getTime()) / 1000);
+                  const mins = Math.floor(elapsed / 60);
+                  const secs = elapsed % 60;
+                  return ` · Elapsed: ${mins}m ${secs}s`;
+                })()}
+              </p>
+            )}
+            {enrichStatus.errors > 0 && (
+              <div className="space-y-1">
+                <p className="text-xs text-destructive flex items-center gap-1">
+                  <AlertCircle className="w-3 h-3" />
+                  {enrichStatus.errors} error{enrichStatus.errors !== 1 ? "s" : ""} encountered
+                </p>
+                {enrichStatus.lastError && (
+                  <p className="text-xs text-destructive/80 pl-4 truncate" data-testid="text-enrichment-last-error">
+                    Last: {enrichStatus.lastError}
+                  </p>
+                )}
+              </div>
+            )}
+            {enrichStatus.phase === "complete" && enrichStatus.perplexityCallsMade === 0 && (
+              <p className="text-xs text-amber-600 dark:text-amber-400 flex items-center gap-1">
                 <AlertCircle className="w-3 h-3" />
-                {enrichStatusQuery.data.errors} errors encountered
+                No Perplexity API calls were made — all items may already be enriched, or none were found to process.
               </p>
             )}
           </Card>
