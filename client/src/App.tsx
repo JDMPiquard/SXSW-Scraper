@@ -11,6 +11,7 @@ import AiSearch from "@/pages/ai-search";
 import Home from "@/pages/home";
 import Login from "@/pages/login";
 import Authenticate from "@/pages/authenticate";
+import ItineraryPlayground from "@/pages/itinerary-playground";
 
 function Router() {
   return (
@@ -18,6 +19,7 @@ function Router() {
       <Route path="/" component={Home} />
       <Route path="/admin" component={Dashboard} />
       <Route path="/search" component={AiSearch} />
+      <Route path="/itinerary" component={ItineraryPlayground} />
       <Route path="/login" component={Login} />
       <Route path="/authenticate" component={Authenticate} />
       <Route component={NotFound} />
