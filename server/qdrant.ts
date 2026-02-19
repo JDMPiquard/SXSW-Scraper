@@ -810,7 +810,7 @@ export async function searchQdrant(params: {
     limit: params.limit || 20,
     filter,
     with_payload: true,
-    score_threshold: 0.3,
+    score_threshold: 0.2,
   });
 
   return results.map((result) => ({
