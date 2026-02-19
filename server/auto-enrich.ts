@@ -139,14 +139,29 @@ export async function runAutoEnrich(options?: {
 
   try {
     if (doSpeakers) {
-      const presenters = await storage.getAllPresenters();
-      const unenrichedSpeakers: { name: string; company?: string }[] = [];
+      enrichmentProgress.message = `Loading all presenters and existing enrichments...`;
+      const [presenters, allEnrichments] = await Promise.all([
+        storage.getAllPresenters(),
+        storage.getAllSpeakerEnrichments(),
+      ]);
 
-      enrichmentProgress.message = `Scanning ${presenters.length} presenters for unenriched entries...`;
+      const enrichmentKeys = new Set(
+        allEnrichments.map((e) => {
+          const key = e.speakerCompany
+            ? `${e.speakerName}|||${e.speakerCompany}`
+            : e.speakerName;
+          return key.toLowerCase();
+        }),
+      );
+
+      const unenrichedSpeakers: { name: string; company?: string }[] = [];
+      enrichmentProgress.message = `Checking ${presenters.length} presenters against ${allEnrichments.length} existing enrichments...`;
 
       for (const p of presenters) {
-        const existing = await storage.getSpeakerEnrichment(p.name, p.company || undefined);
-        if (!existing) {
+        const key = p.company
+          ? `${p.name}|||${p.company}`
+          : p.name;
+        if (!enrichmentKeys.has(key.toLowerCase())) {
           unenrichedSpeakers.push({ name: p.name, company: p.company });
         }
       }
@@ -154,8 +169,8 @@ export async function runAutoEnrich(options?: {
       totalUnenrichedSpeakers = unenrichedSpeakers.length;
       enrichmentProgress.totalSpeakers = totalUnenrichedSpeakers;
       enrichmentProgress.phase = "speakers";
-      enrichmentProgress.message = `Found ${totalUnenrichedSpeakers} unenriched speakers — starting Perplexity API calls...`;
-      log(`Found ${totalUnenrichedSpeakers} unenriched speakers to process`, "enrichment");
+      enrichmentProgress.message = `Found ${totalUnenrichedSpeakers} unenriched speakers (out of ${presenters.length} total) — starting Perplexity API calls...`;
+      log(`Found ${totalUnenrichedSpeakers} unenriched speakers to process (${presenters.length} total, ${allEnrichments.length} enrichments exist)`, "enrichment");
 
       if (totalUnenrichedSpeakers === 0) {
         enrichmentProgress.message = "All speakers already enriched — no Perplexity API calls needed";
@@ -214,15 +229,23 @@ export async function runAutoEnrich(options?: {
     }
 
     if (doCompanies) {
-      const companies = await storage.getAllCompanies();
-      const unenrichedCompanies: { company: string }[] = [];
+      enrichmentProgress.message = `Loading all companies and existing enrichments...`;
+      const [companies, allCompanyEnrichments] = await Promise.all([
+        storage.getAllCompanies(),
+        storage.getAllSpeakerEnrichments(),
+      ]);
 
-      enrichmentProgress.message = `Scanning ${companies.length} companies for unenriched entries...`;
+      const companiesWithEnrichment = new Set(
+        allCompanyEnrichments
+          .filter((e) => e.companySummary)
+          .map((e) => (e.speakerCompany || "").toLowerCase()),
+      );
+
+      const unenrichedCompanies: { company: string }[] = [];
+      enrichmentProgress.message = `Checking ${companies.length} companies against existing enrichments...`;
 
       for (const c of companies) {
-        const enrichments = await storage.getCompanyEnrichments(c.company);
-        const hasCompanyData = enrichments.some((e) => e.companySummary);
-        if (!hasCompanyData) {
+        if (!companiesWithEnrichment.has(c.company.toLowerCase())) {
           unenrichedCompanies.push({ company: c.company });
         }
       }
@@ -230,8 +253,8 @@ export async function runAutoEnrich(options?: {
       totalUnenrichedCompanies = unenrichedCompanies.length;
       enrichmentProgress.totalCompanies = totalUnenrichedCompanies;
       enrichmentProgress.phase = "companies";
-      enrichmentProgress.message = `Found ${totalUnenrichedCompanies} unenriched companies — starting Perplexity API calls...`;
-      log(`Found ${totalUnenrichedCompanies} unenriched companies to process`, "enrichment");
+      enrichmentProgress.message = `Found ${totalUnenrichedCompanies} unenriched companies (out of ${companies.length} total) — starting Perplexity API calls...`;
+      log(`Found ${totalUnenrichedCompanies} unenriched companies to process (${companies.length} total)`, "enrichment");
 
       if (totalUnenrichedCompanies === 0) {
         enrichmentProgress.message = "All companies already enriched — no Perplexity API calls needed";
