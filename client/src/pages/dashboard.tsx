@@ -420,6 +420,19 @@ export default function Dashboard() {
     refetchInterval: 10000,
   });
 
+  const qdrantDocTypeCountsQuery = useQuery<{
+    configured: boolean;
+    counts: {
+      total: number;
+      events: number;
+      people: number;
+      companies: number;
+    } | null;
+  }>({
+    queryKey: ["/api/qdrant/doc-type-counts"],
+    refetchInterval: 15000,
+  });
+
   const [browseOpen, setBrowseOpen] = useState(false);
   const [browseType, setBrowseType] = useState<BrowseType>(null);
 
@@ -676,6 +689,7 @@ export default function Dashboard() {
     if (prevQdrantRunning.current && !isQdrantSyncing) {
       queryClient.invalidateQueries({ queryKey: ["/api/stats"] });
       queryClient.invalidateQueries({ queryKey: ["/api/qdrant/status"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/qdrant/doc-type-counts"] });
       const p = qdrantProgress?.progress;
       if (p && p.status === "completed") {
         toast({
@@ -1069,13 +1083,51 @@ export default function Dashboard() {
             accent="bg-chart-2"
             subtitle={r2Status?.lastSync ? `People: ${r2Status.lastSync.people.uploaded} | Companies: ${r2Status.lastSync.companies.uploaded}` : undefined}
           />
-          <StatCard
-            label="Vectorized in Qdrant"
-            value={stats?.qdrantUploadedEvents || 0}
-            icon={Database}
-            accent="bg-chart-4"
-            subtitle={isQdrantSyncing ? `Syncing: ${qdrantProgress?.progress.uploaded || 0}/${qdrantProgress?.progress.total || 0}${qdrantProgress?.progress.errors ? ` (${qdrantProgress.progress.errors} errors)` : ""}` : qdrantStatus?.configured ? (qdrantStatus.collectionInfo ? `Collection: ${qdrantStatus.collectionInfo.points_count ?? 0} points` : "Collection not created") : (!qdrantStatus?.urlConfigured ? "QDRANT_URL missing" : !qdrantStatus?.hasApiKey ? "QDRANT_API_KEY missing" : "OPENAI_API_KEY missing")}
-          />
+          <Card className="p-4" data-testid="stat-card-qdrant-breakdown">
+            <div className="flex items-center gap-3 flex-wrap mb-3">
+              <div className="flex items-center justify-center w-10 h-10 rounded-md bg-chart-4">
+                <Database className="w-5 h-5 text-primary-foreground" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="text-sm text-muted-foreground">Vectorized in Qdrant</p>
+                <p className="text-2xl font-semibold tabular-nums" data-testid="text-qdrant-total">
+                  {qdrantDocTypeCountsQuery.data?.counts?.total ?? stats?.qdrantUploadedEvents ?? 0}
+                </p>
+                {!qdrantStatus?.configured && (
+                  <p className="text-xs text-muted-foreground mt-0.5">
+                    {!qdrantStatus?.urlConfigured ? "QDRANT_URL missing" : !qdrantStatus?.hasApiKey ? "QDRANT_API_KEY missing" : "OPENAI_API_KEY missing"}
+                  </p>
+                )}
+                {isQdrantSyncing && (
+                  <p className="text-xs text-muted-foreground mt-0.5">
+                    Syncing: {qdrantProgress?.progress.uploaded || 0}/{qdrantProgress?.progress.total || 0}
+                    {qdrantProgress?.progress.errors ? ` (${qdrantProgress.progress.errors} errors)` : ""}
+                  </p>
+                )}
+              </div>
+            </div>
+            {qdrantDocTypeCountsQuery.data?.counts && (
+              <div className="grid grid-cols-3 gap-2">
+                <div className="rounded-md bg-muted/50 p-2 text-center" data-testid="text-qdrant-events-count">
+                  <p className="text-lg font-semibold tabular-nums">{qdrantDocTypeCountsQuery.data.counts.events}</p>
+                  <p className="text-xs text-muted-foreground">Events</p>
+                </div>
+                <div className="rounded-md bg-muted/50 p-2 text-center" data-testid="text-qdrant-people-count">
+                  <p className="text-lg font-semibold tabular-nums">{qdrantDocTypeCountsQuery.data.counts.people}</p>
+                  <p className="text-xs text-muted-foreground">People</p>
+                </div>
+                <div className="rounded-md bg-muted/50 p-2 text-center" data-testid="text-qdrant-companies-count">
+                  <p className="text-lg font-semibold tabular-nums">{qdrantDocTypeCountsQuery.data.counts.companies}</p>
+                  <p className="text-xs text-muted-foreground">Companies</p>
+                </div>
+              </div>
+            )}
+            {qdrantDocTypeCountsQuery.isLoading && qdrantStatus?.configured && (
+              <div className="flex items-center justify-center py-2">
+                <Loader2 className="w-4 h-4 animate-spin text-muted-foreground" />
+              </div>
+            )}
+          </Card>
           <StatCard
             label="Presenters"
             value={stats?.uniquePresenters || 0}

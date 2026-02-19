@@ -297,6 +297,38 @@ export async function getCollectionInfo(): Promise<any> {
   }
 }
 
+export async function getQdrantDocTypeCounts(): Promise<{
+  total: number;
+  events: number;
+  people: number;
+  companies: number;
+}> {
+  const client = getQdrantClient();
+
+  const countWithFilter = async (docType: string): Promise<number> => {
+    try {
+      const result = await client.count(COLLECTION_NAME, {
+        filter: {
+          must: [{ key: "doc_type", match: { value: docType } }],
+        },
+        exact: true,
+      });
+      return result.count;
+    } catch {
+      return 0;
+    }
+  };
+
+  const [total, events, people, companies] = await Promise.all([
+    client.count(COLLECTION_NAME, { exact: true }).then(r => r.count).catch(() => 0),
+    countWithFilter("event"),
+    countWithFilter("person"),
+    countWithFilter("company"),
+  ]);
+
+  return { total, events, people, companies };
+}
+
 export async function uploadEventToQdrant(event: SxswEvent): Promise<string> {
   const enrichmentMap = new Map<string, SpeakerEnrichment>();
   for (const speaker of event.speakers || []) {

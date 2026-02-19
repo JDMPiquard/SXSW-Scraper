@@ -8,7 +8,7 @@ import { requireAuth, optionalAuth, isStytchConfigured, getStytchClient } from "
 import { startScraping, isScrapingActive } from "./scraper";
 import { startUnofficialScraping, isUnofficialScrapingActive, cancelUnofficialScraping } from "./unofficial-scraper";
 import { uploadAllToR2, uploadAllToR2Background, uploadAllEventsToR2, uploadAllPeopleToR2, uploadAllCompaniesToR2, isR2Configured, getLastSyncResult, isR2SyncRunning, getR2SyncProgress, cancelR2Sync } from "./r2";
-import { isQdrantConfigured, isQdrantUrlConfigured, hasQdrantApiKey, ensureCollection, getCollectionInfo, uploadAllToQdrant, searchQdrant, rerankWithCloudflare, isRerankConfigured, getLastQdrantSyncResult, isQdrantSyncRunning, getQdrantSyncProgress, cancelQdrantSync, uploadAllPeopleToQdrant, uploadAllCompaniesToQdrant, uploadAllEntitiesToQdrant } from "./qdrant";
+import { isQdrantConfigured, isQdrantUrlConfigured, hasQdrantApiKey, ensureCollection, getCollectionInfo, getQdrantDocTypeCounts, uploadAllToQdrant, searchQdrant, rerankWithCloudflare, isRerankConfigured, getLastQdrantSyncResult, isQdrantSyncRunning, getQdrantSyncProgress, cancelQdrantSync, uploadAllPeopleToQdrant, uploadAllCompaniesToQdrant, uploadAllEntitiesToQdrant } from "./qdrant";
 import { enrichSpeaker, enrichCompany, isPerplexityConfigured } from "./perplexity";
 import { registerMobileRoutes } from "./mobile-routes";
 import { setupSwagger } from "./swagger";
@@ -740,6 +740,18 @@ export async function registerRoutes(
         qdrantUploadedCount,
         lastSync: getLastQdrantSyncResult(),
       });
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  app.get("/api/qdrant/doc-type-counts", async (_req, res) => {
+    try {
+      if (!isQdrantUrlConfigured() || !hasQdrantApiKey()) {
+        return res.json({ configured: false, counts: null });
+      }
+      const counts = await getQdrantDocTypeCounts();
+      res.json({ configured: true, counts });
     } catch (err: any) {
       res.status(500).json({ message: err.message });
     }
