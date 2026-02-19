@@ -319,14 +319,29 @@ export async function getQdrantDocTypeCounts(): Promise<{
     }
   };
 
-  const [total, events, people, companies] = await Promise.all([
+  const countWithoutDocType = async (): Promise<number> => {
+    try {
+      const result = await client.count(COLLECTION_NAME, {
+        filter: {
+          must: [{ is_empty: { key: "doc_type" } }],
+        },
+        exact: true,
+      });
+      return result.count;
+    } catch {
+      return 0;
+    }
+  };
+
+  const [total, taggedEvents, untaggedDocs, people, companies] = await Promise.all([
     client.count(COLLECTION_NAME, { exact: true }).then(r => r.count).catch(() => 0),
     countWithFilter("event"),
+    countWithoutDocType(),
     countWithFilter("person"),
     countWithFilter("company"),
   ]);
 
-  return { total, events, people, companies };
+  return { total, events: taggedEvents + untaggedDocs, people, companies };
 }
 
 export async function uploadEventToQdrant(event: SxswEvent): Promise<string> {
@@ -681,10 +696,33 @@ export async function searchQdrant(params: {
   const mustFilters: any[] = [];
 
   if (params.docTypes && params.docTypes.length > 0) {
-    mustFilters.push({
-      key: "doc_type",
-      match: { any: params.docTypes },
-    });
+    const includesEvent = params.docTypes.includes("event");
+    if (includesEvent) {
+      const nonEventTypes = params.docTypes.filter((t: string) => t !== "event");
+      const shouldClauses: any[] = [
+        {
+          is_empty: { key: "doc_type" },
+        },
+        {
+          key: "doc_type",
+          match: { value: "event" },
+        },
+      ];
+      for (const dt of nonEventTypes) {
+        shouldClauses.push({
+          key: "doc_type",
+          match: { value: dt },
+        });
+      }
+      mustFilters.push({
+        should: shouldClauses,
+      });
+    } else {
+      mustFilters.push({
+        key: "doc_type",
+        match: { any: params.docTypes },
+      });
+    }
   }
 
   if (params.tracks && params.tracks.length > 0) {
@@ -810,7 +848,7 @@ export async function searchQdrant(params: {
     limit: params.limit || 20,
     filter,
     with_payload: true,
-    score_threshold: 0.2,
+    score_threshold: 0.3,
   });
 
   return results.map((result) => ({
