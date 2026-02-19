@@ -109,11 +109,29 @@ export const insertScrapeJobSchema = createInsertSchema(scrapeJobs).omit({
 export type InsertScrapeJob = z.infer<typeof insertScrapeJobSchema>;
 export type ScrapeJob = typeof scrapeJobs.$inferSelect;
 
+export interface QuizResponses {
+  attendeeType?: string;
+  experienceLevel?: string;
+  primaryGoals?: string[];
+  interests?: string[];
+  preferredTracks?: string[];
+  preferredEventTypes?: string[];
+  preferredTags?: string[];
+  networkingPreference?: string;
+  scheduleStyle?: string;
+  dietaryRestrictions?: string[];
+  accessibilityNeeds?: string[];
+  additionalAnswers?: Record<string, unknown>;
+  completedAt?: string;
+  lastUpdatedAt?: string;
+}
+
 export interface UserPreferences {
   interests?: string[];
   preferredTracks?: string[];
   preferredEventTypes?: string[];
   preferredTags?: string[];
+  quizResponses?: QuizResponses;
   [key: string]: unknown;
 }
 
@@ -155,3 +173,38 @@ export const insertSavedEventSchema = createInsertSchema(savedEvents).omit({
 
 export type InsertSavedEvent = z.infer<typeof insertSavedEventSchema>;
 export type SavedEvent = typeof savedEvents.$inferSelect;
+
+export const savedSpeakers = pgTable("saved_speakers", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  userProfileId: varchar("user_profile_id").notNull().references(() => userProfiles.id, { onDelete: "cascade" }),
+  speakerName: text("speaker_name").notNull(),
+  speakerCompany: text("speaker_company"),
+  savedAt: timestamp("saved_at").defaultNow(),
+}, (table) => [
+  uniqueIndex("saved_speakers_user_name_idx").on(table.userProfileId, table.speakerName),
+]);
+
+export const insertSavedSpeakerSchema = createInsertSchema(savedSpeakers).omit({
+  id: true,
+  savedAt: true,
+});
+
+export type InsertSavedSpeaker = z.infer<typeof insertSavedSpeakerSchema>;
+export type SavedSpeaker = typeof savedSpeakers.$inferSelect;
+
+export const savedCompanies = pgTable("saved_companies", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  userProfileId: varchar("user_profile_id").notNull().references(() => userProfiles.id, { onDelete: "cascade" }),
+  companyName: text("company_name").notNull(),
+  savedAt: timestamp("saved_at").defaultNow(),
+}, (table) => [
+  uniqueIndex("saved_companies_user_name_idx").on(table.userProfileId, table.companyName),
+]);
+
+export const insertSavedCompanySchema = createInsertSchema(savedCompanies).omit({
+  id: true,
+  savedAt: true,
+});
+
+export type InsertSavedCompany = z.infer<typeof insertSavedCompanySchema>;
+export type SavedCompany = typeof savedCompanies.$inferSelect;

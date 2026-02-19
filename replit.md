@@ -31,7 +31,7 @@ The frontend, built with React, Vite, and TanStack Query, provides an interactiv
 - **Event Scraping**: Comprehensive scraping of official and unofficial SXSW events, including deduplication and initial data parsing.
 - **AI-powered Enrichment**: Automatic and on-demand enrichment of speaker and company profiles using Perplexity AI.
 - **Semantic Search**: Qdrant integration for natural language queries, hybrid filtering, and optional result reranking.
-- **User Profiles & Saved Events**: API endpoints to manage user profiles and allow users to save events.
+- **User Profiles & Saved Items**: API endpoints to manage user profiles and allow users to save events, speakers, and companies. Profile quiz for personalization preferences.
 - **Cloudflare AI Search**: Integration with Cloudflare AutoRAG for AI-generated summaries and source document retrieval from R2.
 - **Mobile API**: Optimized endpoints for mobile consumption, supporting paginated event listings, presenter searches, and AI search with dual backend (Qdrant/R2) support.
 
@@ -72,13 +72,25 @@ The frontend, built with React, Vite, and TanStack Query, provides an interactiv
 - `GET /api/auth/me` - Get authenticated user profile (requires auth)
 - `POST /api/auth/logout` - Revoke session and clear cookie
 
-### Mobile Auth Endpoints
+### Mobile User Endpoints
 - `GET /api/mobile/me` - Get authenticated user profile
 - `PATCH /api/mobile/me` - Update authenticated user profile
+- `GET /api/mobile/me/quiz` - Get quiz completion state and responses
+- `PUT /api/mobile/me/quiz` - Submit/update profile quiz responses
 - `GET /api/mobile/me/saved-events` - List saved events
 - `POST /api/mobile/me/saved-events` - Save an event (body: `{ eventId }`)
 - `DELETE /api/mobile/me/saved-events/:eventId` - Unsave an event
 - `GET /api/mobile/me/saved-events/:eventId/check` - Check if event is saved
+- `GET /api/mobile/me/saved-speakers` - List saved speakers (enriched)
+- `POST /api/mobile/me/saved-speakers` - Save a speaker (body: `{ speakerName, speakerCompany? }`)
+- `DELETE /api/mobile/me/saved-speakers/:speakerName` - Unsave a speaker
+- `GET /api/mobile/me/saved-speakers/:speakerName/check` - Check if speaker is saved
+- `GET /api/mobile/me/saved-companies` - List saved companies (enriched)
+- `POST /api/mobile/me/saved-companies` - Save a company (body: `{ companyName }`)
+- `DELETE /api/mobile/me/saved-companies/:companyName` - Unsave a company
+- `GET /api/mobile/me/saved-companies/:companyName/check` - Check if company is saved
+
+See `MOBILE_API_INTEGRATION_GUIDE.md` for full integration documentation with request/response examples.
 
 ### Mobile Data Endpoints
 - `GET /api/mobile/events` - Search/filter events with pagination

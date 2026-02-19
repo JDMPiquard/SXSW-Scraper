@@ -1,10 +1,36 @@
 import type { Express } from "express";
 import type { SxswEvent, SpeakerEnrichment } from "@shared/schema";
 import Anthropic from "@anthropic-ai/sdk";
+import { z } from "zod";
 import { storage } from "./storage";
 import { searchQdrant, rerankWithCloudflare, isQdrantConfigured, isRerankConfigured } from "./qdrant";
 import { qdrantFilterableFields } from "./event-document-config";
 import { optionalAuth } from "./stytch";
+
+const saveSpeakerSchema = z.object({
+  speakerName: z.string().min(1).max(500),
+  speakerCompany: z.string().max(500).optional(),
+});
+
+const saveCompanySchema = z.object({
+  companyName: z.string().min(1).max(500),
+});
+
+const quizResponsesSchema = z.object({
+  attendeeType: z.string().max(200).optional(),
+  experienceLevel: z.string().max(200).optional(),
+  primaryGoals: z.array(z.string().max(200)).max(20).optional(),
+  interests: z.array(z.string().max(200)).max(50).optional(),
+  preferredTracks: z.array(z.string().max(200)).max(30).optional(),
+  preferredEventTypes: z.array(z.string().max(200)).max(20).optional(),
+  preferredTags: z.array(z.string().max(200)).max(50).optional(),
+  networkingPreference: z.string().max(200).optional(),
+  scheduleStyle: z.string().max(200).optional(),
+  dietaryRestrictions: z.array(z.string().max(200)).max(20).optional(),
+  accessibilityNeeds: z.array(z.string().max(200)).max(20).optional(),
+  additionalAnswers: z.record(z.unknown()).optional(),
+  completed: z.boolean().optional(),
+});
 
 let _llmClient: Anthropic | null = null;
 function getLLMClient(): Anthropic {
@@ -820,6 +846,255 @@ export function registerMobileRoutes(app: Express): void {
     }
   });
 
+  // === SAVED SPEAKERS ===
+  app.get("/api/mobile/me/saved-speakers", optionalAuth, async (req, res) => {
+    try {
+      if (!req.auth) {
+        return res.json([]);
+      }
+      const saved = await storage.getSavedSpeakers(req.auth.profile.id);
+      const enrichedSpeakers = await Promise.all(
+        saved.map(async (s) => {
+          try {
+            const detail = await storage.getPresenterByName(s.speakerName);
+            return {
+              speakerName: s.speakerName,
+              speakerCompany: s.speakerCompany,
+              savedAt: s.savedAt,
+              speaker: detail.speaker ? {
+                name: detail.speaker.name,
+                title: detail.speaker.title || "",
+                company: detail.speaker.company || "",
+                imageUrl: detail.speaker.imageUrl || "",
+                profileUrl: detail.speaker.profileUrl || "",
+                bio: detail.speaker.bio || "",
+                speakerType: detail.speaker.speakerType || "",
+              } : null,
+              eventCount: detail.events.length,
+              enrichment: detail.enrichment ? {
+                summary: detail.enrichment.summary,
+                keyInterests: detail.enrichment.keyInterests,
+                personLocation: detail.enrichment.personLocation,
+                linkedinUrl: detail.enrichment.linkedinUrl,
+                companySummary: detail.enrichment.companySummary,
+                companyLocation: detail.enrichment.companyLocation,
+                companyWebsite: detail.enrichment.companyWebsite,
+              } : null,
+            };
+          } catch {
+            return {
+              speakerName: s.speakerName,
+              speakerCompany: s.speakerCompany,
+              savedAt: s.savedAt,
+              speaker: null,
+              eventCount: 0,
+              enrichment: null,
+            };
+          }
+        }),
+      );
+      res.json(enrichedSpeakers);
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  app.post("/api/mobile/me/saved-speakers", optionalAuth, async (req, res) => {
+    try {
+      if (!req.auth) {
+        return res.status(401).json({ message: "Authentication required to save speakers" });
+      }
+      const parsed = saveSpeakerSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ message: "Invalid request", errors: parsed.error.flatten().fieldErrors });
+      }
+      const { speakerName, speakerCompany } = parsed.data;
+      const saved = await storage.saveSpeaker(req.auth.profile.id, speakerName, speakerCompany || undefined);
+      res.status(201).json(saved);
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  app.delete("/api/mobile/me/saved-speakers/:speakerName", optionalAuth, async (req, res) => {
+    try {
+      if (!req.auth) {
+        return res.status(401).json({ message: "Authentication required to unsave speakers" });
+      }
+      const speakerName = decodeURIComponent(req.params.speakerName as string);
+      const removed = await storage.unsaveSpeaker(req.auth.profile.id, speakerName);
+      if (!removed) {
+        return res.status(404).json({ message: "Saved speaker not found" });
+      }
+      res.json({ message: "Speaker unsaved" });
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  app.get("/api/mobile/me/saved-speakers/:speakerName/check", optionalAuth, async (req, res) => {
+    try {
+      if (!req.auth) {
+        return res.json({ saved: false });
+      }
+      const speakerName = decodeURIComponent(req.params.speakerName as string);
+      const saved = await storage.isSpeakerSaved(req.auth.profile.id, speakerName);
+      res.json({ saved });
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  // === SAVED COMPANIES ===
+  app.get("/api/mobile/me/saved-companies", optionalAuth, async (req, res) => {
+    try {
+      if (!req.auth) {
+        return res.json([]);
+      }
+      const saved = await storage.getSavedCompanies(req.auth.profile.id);
+      const enrichedCompanies = await Promise.all(
+        saved.map(async (s) => {
+          try {
+            const detail = await storage.getCompanyByName(s.companyName);
+            return {
+              companyName: s.companyName,
+              savedAt: s.savedAt,
+              speakerCount: detail.speakers.length,
+              eventCount: detail.events.length,
+              speakers: detail.speakers.slice(0, 5).map(sp => ({
+                name: sp.name,
+                title: sp.title || "",
+                imageUrl: sp.imageUrl || "",
+              })),
+              enrichment: detail.enrichment ? {
+                companySummary: detail.enrichment.companySummary,
+                companyLocation: detail.enrichment.companyLocation,
+                companyWebsite: detail.enrichment.companyWebsite,
+              } : null,
+            };
+          } catch {
+            return {
+              companyName: s.companyName,
+              savedAt: s.savedAt,
+              speakerCount: 0,
+              eventCount: 0,
+              speakers: [],
+              enrichment: null,
+            };
+          }
+        }),
+      );
+      res.json(enrichedCompanies);
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  app.post("/api/mobile/me/saved-companies", optionalAuth, async (req, res) => {
+    try {
+      if (!req.auth) {
+        return res.status(401).json({ message: "Authentication required to save companies" });
+      }
+      const parsed = saveCompanySchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ message: "Invalid request", errors: parsed.error.flatten().fieldErrors });
+      }
+      const { companyName } = parsed.data;
+      const saved = await storage.saveCompany(req.auth.profile.id, companyName);
+      res.status(201).json(saved);
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  app.delete("/api/mobile/me/saved-companies/:companyName", optionalAuth, async (req, res) => {
+    try {
+      if (!req.auth) {
+        return res.status(401).json({ message: "Authentication required to unsave companies" });
+      }
+      const companyName = decodeURIComponent(req.params.companyName as string);
+      const removed = await storage.unsaveCompany(req.auth.profile.id, companyName);
+      if (!removed) {
+        return res.status(404).json({ message: "Saved company not found" });
+      }
+      res.json({ message: "Company unsaved" });
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  app.get("/api/mobile/me/saved-companies/:companyName/check", optionalAuth, async (req, res) => {
+    try {
+      if (!req.auth) {
+        return res.json({ saved: false });
+      }
+      const companyName = decodeURIComponent(req.params.companyName as string);
+      const saved = await storage.isCompanySaved(req.auth.profile.id, companyName);
+      res.json({ saved });
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  // === QUIZ / PREFERENCES ===
+  app.get("/api/mobile/me/quiz", optionalAuth, async (req, res) => {
+    try {
+      if (!req.auth) {
+        return res.json({ completed: false, responses: null });
+      }
+      const prefs = req.auth.profile.preferences as any || {};
+      const quiz = prefs.quizResponses || null;
+      res.json({
+        completed: !!quiz?.completedAt,
+        responses: quiz,
+      });
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  app.put("/api/mobile/me/quiz", optionalAuth, async (req, res) => {
+    try {
+      if (!req.auth) {
+        return res.status(401).json({ message: "Authentication required to update quiz" });
+      }
+      const parsed = quizResponsesSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ message: "Invalid quiz data", errors: parsed.error.flatten().fieldErrors });
+      }
+      const quizData = parsed.data;
+
+      const quizResponses: any = { ...quizData };
+      quizResponses.lastUpdatedAt = new Date().toISOString();
+      if (quizData.completed) {
+        quizResponses.completedAt = new Date().toISOString();
+      }
+      delete quizResponses.completed;
+
+      const topLevelPrefs: any = {};
+      if (quizResponses.interests) topLevelPrefs.interests = quizResponses.interests;
+      if (quizResponses.preferredTracks) topLevelPrefs.preferredTracks = quizResponses.preferredTracks;
+      if (quizResponses.preferredEventTypes) topLevelPrefs.preferredEventTypes = quizResponses.preferredEventTypes;
+      if (quizResponses.preferredTags) topLevelPrefs.preferredTags = quizResponses.preferredTags;
+
+      const updated = await storage.updateUserPreferences(req.auth.profile.id, {
+        ...topLevelPrefs,
+        quizResponses,
+      });
+      if (!updated) {
+        return res.status(404).json({ message: "Profile not found" });
+      }
+      const updatedPrefs = updated.preferences as any || {};
+      res.json({
+        completed: !!updatedPrefs.quizResponses?.completedAt,
+        responses: updatedPrefs.quizResponses || null,
+      });
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  // === USER PROFILE ===
   app.get("/api/mobile/me", optionalAuth, async (req, res) => {
     try {
       if (!req.auth) {

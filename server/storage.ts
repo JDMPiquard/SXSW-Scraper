@@ -11,12 +11,17 @@ import {
   type InsertUserProfile,
   type SavedEvent,
   type InsertSavedEvent,
+  type SavedSpeaker,
+  type SavedCompany,
+  type UserPreferences,
   users,
   sxswEvents,
   scrapeJobs,
   speakerEnrichments,
   userProfiles,
   savedEvents,
+  savedSpeakers,
+  savedCompanies,
 } from "@shared/schema";
 import { eq, desc, and, sql, or } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
@@ -130,6 +135,18 @@ export interface IStorage {
   getSavedEvents(userProfileId: string): Promise<SxswEvent[]>;
   isEventSaved(userProfileId: string, eventId: string): Promise<boolean>;
   getSavedEventsByEmail(email: string): Promise<SxswEvent[]>;
+
+  saveSpeaker(userProfileId: string, speakerName: string, speakerCompany?: string): Promise<SavedSpeaker>;
+  unsaveSpeaker(userProfileId: string, speakerName: string): Promise<boolean>;
+  getSavedSpeakers(userProfileId: string): Promise<SavedSpeaker[]>;
+  isSpeakerSaved(userProfileId: string, speakerName: string): Promise<boolean>;
+
+  saveCompany(userProfileId: string, companyName: string): Promise<SavedCompany>;
+  unsaveCompany(userProfileId: string, companyName: string): Promise<boolean>;
+  getSavedCompanies(userProfileId: string): Promise<SavedCompany[]>;
+  isCompanySaved(userProfileId: string, companyName: string): Promise<boolean>;
+
+  updateUserPreferences(id: string, preferences: UserPreferences): Promise<UserProfile | undefined>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -871,6 +888,100 @@ export class DatabaseStorage implements IStorage {
     const profile = await this.getUserProfileByEmail(email);
     if (!profile) return [];
     return this.getSavedEvents(profile.id);
+  }
+
+  async saveSpeaker(userProfileId: string, speakerName: string, speakerCompany?: string): Promise<SavedSpeaker> {
+    const [result] = await db
+      .insert(savedSpeakers)
+      .values({ userProfileId, speakerName, speakerCompany: speakerCompany || null })
+      .onConflictDoNothing()
+      .returning();
+    if (!result) {
+      const [existing] = await db
+        .select()
+        .from(savedSpeakers)
+        .where(and(eq(savedSpeakers.userProfileId, userProfileId), eq(savedSpeakers.speakerName, speakerName)));
+      return existing;
+    }
+    return result;
+  }
+
+  async unsaveSpeaker(userProfileId: string, speakerName: string): Promise<boolean> {
+    const result = await db
+      .delete(savedSpeakers)
+      .where(and(eq(savedSpeakers.userProfileId, userProfileId), eq(savedSpeakers.speakerName, speakerName)))
+      .returning();
+    return result.length > 0;
+  }
+
+  async getSavedSpeakers(userProfileId: string): Promise<SavedSpeaker[]> {
+    return db
+      .select()
+      .from(savedSpeakers)
+      .where(eq(savedSpeakers.userProfileId, userProfileId))
+      .orderBy(desc(savedSpeakers.savedAt));
+  }
+
+  async isSpeakerSaved(userProfileId: string, speakerName: string): Promise<boolean> {
+    const [result] = await db
+      .select({ id: savedSpeakers.id })
+      .from(savedSpeakers)
+      .where(and(eq(savedSpeakers.userProfileId, userProfileId), eq(savedSpeakers.speakerName, speakerName)))
+      .limit(1);
+    return !!result;
+  }
+
+  async saveCompany(userProfileId: string, companyName: string): Promise<SavedCompany> {
+    const [result] = await db
+      .insert(savedCompanies)
+      .values({ userProfileId, companyName })
+      .onConflictDoNothing()
+      .returning();
+    if (!result) {
+      const [existing] = await db
+        .select()
+        .from(savedCompanies)
+        .where(and(eq(savedCompanies.userProfileId, userProfileId), eq(savedCompanies.companyName, companyName)));
+      return existing;
+    }
+    return result;
+  }
+
+  async unsaveCompany(userProfileId: string, companyName: string): Promise<boolean> {
+    const result = await db
+      .delete(savedCompanies)
+      .where(and(eq(savedCompanies.userProfileId, userProfileId), eq(savedCompanies.companyName, companyName)))
+      .returning();
+    return result.length > 0;
+  }
+
+  async getSavedCompanies(userProfileId: string): Promise<SavedCompany[]> {
+    return db
+      .select()
+      .from(savedCompanies)
+      .where(eq(savedCompanies.userProfileId, userProfileId))
+      .orderBy(desc(savedCompanies.savedAt));
+  }
+
+  async isCompanySaved(userProfileId: string, companyName: string): Promise<boolean> {
+    const [result] = await db
+      .select({ id: savedCompanies.id })
+      .from(savedCompanies)
+      .where(and(eq(savedCompanies.userProfileId, userProfileId), eq(savedCompanies.companyName, companyName)))
+      .limit(1);
+    return !!result;
+  }
+
+  async updateUserPreferences(id: string, preferences: UserPreferences): Promise<UserProfile | undefined> {
+    const existing = await this.getUserProfileById(id);
+    if (!existing) return undefined;
+    const merged = { ...(existing.preferences || {}), ...preferences };
+    const [result] = await db
+      .update(userProfiles)
+      .set({ preferences: merged, updatedAt: new Date() })
+      .where(eq(userProfiles.id, id))
+      .returning();
+    return result;
   }
 }
 
