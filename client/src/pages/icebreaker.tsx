@@ -21,6 +21,7 @@ import {
   Building2,
   Copy,
   Check,
+  ExternalLink,
 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 
@@ -36,6 +37,7 @@ interface IcebreakerResponse {
   userContext: { name: string; role?: string; company?: string };
   speakerContext: { name: string; role?: string; company?: string };
   usedPerplexity: boolean;
+  sourceLinks: string[];
 }
 
 interface PresenterOption {
@@ -376,6 +378,42 @@ export default function IcebreakerPage() {
               <IcebreakerCard key={ib.type} icebreaker={ib} />
             ))}
           </div>
+
+          {icebreakerMutation.data.sourceLinks.length > 0 && (
+            <Card className="p-4 mt-5 border border-dashed" data-testid="card-source-links">
+              <div className="flex items-center gap-2 mb-3">
+                <ExternalLink className="h-4 w-4 text-muted-foreground" />
+                <span className="text-sm font-medium">Sources</span>
+                <span className="text-xs text-muted-foreground">
+                  ({icebreakerMutation.data.sourceLinks.length} references used)
+                </span>
+              </div>
+              <ul className="space-y-1.5">
+                {icebreakerMutation.data.sourceLinks.map((link, idx) => {
+                  let displayUrl = link;
+                  try {
+                    const url = new URL(link);
+                    displayUrl = url.hostname.replace(/^www\./, "") + url.pathname.replace(/\/$/, "");
+                    if (displayUrl.length > 70) displayUrl = displayUrl.substring(0, 67) + "...";
+                  } catch {}
+                  return (
+                    <li key={idx}>
+                      <a
+                        href={link}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-xs text-blue-600 dark:text-blue-400 hover:underline flex items-center gap-1.5"
+                        data-testid={`link-source-${idx}`}
+                      >
+                        <ExternalLink className="h-3 w-3 shrink-0" />
+                        {displayUrl}
+                      </a>
+                    </li>
+                  );
+                })}
+              </ul>
+            </Card>
+          )}
         </div>
       )}
 

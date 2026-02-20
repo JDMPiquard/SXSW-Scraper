@@ -8,6 +8,7 @@ import { qdrantFilterableFields } from "./event-document-config";
 import { optionalAuth } from "./stytch";
 import { runItineraryAgent } from "./agent/itinerary-agent";
 import type { ItineraryRequest } from "./agent/types";
+import { generateIcebreakers } from "./icebreaker";
 
 const saveSpeakerSchema = z.object({
   speakerName: z.string().min(1).max(500),
@@ -1255,6 +1256,31 @@ export function registerMobileRoutes(app: Express): void {
       if (!res.headersSent) {
         res.status(500).json({ message: err.message || "Internal server error" });
       }
+    }
+  });
+
+  app.post("/api/mobile/icebreaker", optionalAuth, async (req, res) => {
+    try {
+      const { speakerName, speakerCompany, query, usePerplexity } = req.body;
+
+      if (!speakerName || typeof speakerName !== "string" || !speakerName.trim()) {
+        return res.status(400).json({ message: "speakerName is required" });
+      }
+
+      const userId = (req as any).auth?.profile?.id || undefined;
+
+      const result = await generateIcebreakers({
+        userId,
+        speakerName: speakerName.trim(),
+        speakerCompany: speakerCompany || undefined,
+        query: query || undefined,
+        usePerplexity: usePerplexity !== false,
+      });
+
+      res.json(result);
+    } catch (err: any) {
+      console.error(`[icebreaker] Mobile icebreaker generation failed: ${err.message}`);
+      res.status(500).json({ message: err.message });
     }
   });
 }

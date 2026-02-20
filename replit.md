@@ -105,6 +105,7 @@ See `MOBILE_API_INTEGRATION_GUIDE.md` for full integration documentation with re
 - `GET /api/mobile/ai-search/filters` - Get AI search filter options and backends
 - `POST /api/mobile/ai-search` - AI-powered semantic search
 - `POST /api/mobile/llm` - Direct LLM proxy
+- `POST /api/mobile/icebreaker` - Generate AI icebreakers (optionalAuth, returns sourceLinks from Perplexity)
 
 ## Agentic Itinerary Builder
 

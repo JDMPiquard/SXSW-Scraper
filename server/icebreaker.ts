@@ -40,12 +40,18 @@ export interface IcebreakerResponse {
     company?: string;
   };
   usedPerplexity: boolean;
+  sourceLinks: string[];
+}
+
+interface PerplexityNewsResult {
+  text: string;
+  citations: string[];
 }
 
 async function fetchRecentNews(
   speakerName: string,
   companyName?: string,
-): Promise<string | null> {
+): Promise<PerplexityNewsResult | null> {
   const apiKey = process.env.PERPLEXITY_API_KEY;
   if (!apiKey) return null;
 
@@ -88,13 +94,16 @@ async function fetchRecentNews(
 
     const data = await response.json();
     const content = data.choices?.[0]?.message?.content || "";
+    const citations: string[] = Array.isArray(data.citations) ? data.citations : [];
     if (!content || content.length < 20) return null;
 
-    return content
+    const text = content
       .replace(/\*\*/g, "")
       .replace(/\[\d+\]/g, "")
       .replace(/#{1,4}\s*/g, "")
       .trim();
+
+    return { text, citations };
   } catch (err: any) {
     log(
       `Perplexity news search error: ${err.message}`,
@@ -202,7 +211,7 @@ export async function generateIcebreakers(params: {
     enrichment,
   };
 
-  let recentNews: string | null = null;
+  let recentNews: PerplexityNewsResult | null = null;
   if (usePerplexity !== false) {
     recentNews = await fetchRecentNews(
       speakerName,
@@ -237,7 +246,7 @@ export async function generateIcebreakers(params: {
     .replace(
       /\{\{RECENT_NEWS_CONTEXT\}\}/g,
       recentNews
-        ? `## Recent News & Activity\n\n${recentNews}`
+        ? `## Recent News & Activity\n\n${recentNews.text}`
         : "",
     )
     .replace(
@@ -294,5 +303,6 @@ export async function generateIcebreakers(params: {
       company: speakerData.company || undefined,
     },
     usedPerplexity: !!recentNews,
+    sourceLinks: recentNews?.citations || [],
   };
 }
