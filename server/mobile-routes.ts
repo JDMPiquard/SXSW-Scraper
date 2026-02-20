@@ -415,6 +415,7 @@ export function registerMobileRoutes(app: Express): void {
                     bio: result.payload?.bio || presenterDetail.speaker?.bio || "",
                     speakerType: result.payload?.speaker_type || presenterDetail.speaker?.speakerType || "",
                     profileUrl: result.payload?.profile_url || presenterDetail.speaker?.profileUrl || "",
+                    entityId: result.payload?.entity_id || presenterDetail.speaker?.entityId || null,
                     eventCount: presenterDetail.events.length,
                     enrichment: presenterDetail.enrichment ? {
                       summary: presenterDetail.enrichment.summary,
@@ -453,6 +454,7 @@ export function registerMobileRoutes(app: Express): void {
                       name: s.name,
                       title: s.title || "",
                       imageUrl: s.imageUrl || "",
+                      entityId: s.entityId || null,
                     })),
                     enrichment: companyDetail.enrichment ? {
                       companySummary: companyDetail.enrichment.companySummary,

@@ -532,7 +532,7 @@ export async function registerRoutes(
             type: "person",
             score,
             data: {
-              speaker: speakerInfo || { name: rawName },
+              speaker: speakerInfo ? { ...speakerInfo, entityId: speakerInfo.entityId || null } : { name: rawName },
               events: events.slice(0, 5),
               enrichment,
             },
