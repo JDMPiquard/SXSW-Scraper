@@ -1328,7 +1328,7 @@ export async function registerRoutes(
 
       res.json(result);
     } catch (err: any) {
-      log(`Icebreaker generation failed: ${err.message}`, "icebreaker");
+      console.error(`[icebreaker] Icebreaker generation failed: ${err.message}`);
       res.status(500).json({ message: err.message });
     }
   });
