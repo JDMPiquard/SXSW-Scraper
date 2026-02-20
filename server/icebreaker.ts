@@ -4,10 +4,27 @@ import * as fs from "fs";
 import * as path from "path";
 import { v4 as uuidv4 } from "uuid";
 import { getPostHogClient, capturePerplexityLLMEvent } from "./posthog";
+import { isInconclusiveResponse } from "./perplexity";
 
 function log(message: string, source: string = "icebreaker") {
   const timestamp = new Date().toLocaleTimeString();
   console.log(`${timestamp} [${source}] ${message}`);
+}
+
+const NEWS_INCONCLUSIVE_PATTERNS = [
+  /no (?:recent|notable|significant|relevant|major|new)\s+(?:news|updates|developments|activity|announcements|articles|coverage|mentions)/i,
+  /(?:hasn'?t|haven'?t|has not|have not)\s+(?:been )?(?:in the news|made (?:any )?(?:news|headlines)|had any (?:recent|notable))/i,
+  /(?:no )?(?:publicly available|public)\s+(?:news|information|updates)/i,
+  /(?:limited|little|minimal|scarce|sparse)\s+(?:news|information|coverage|details|online presence)/i,
+  /(?:did not|didn'?t|does not|doesn'?t)\s+(?:find|have|yield|return|produce)\s+(?:any )?(?:recent|notable|specific|relevant)/i,
+  /(?:there (?:is|are|were?) )?no\s+(?:news|updates|articles|coverage|mentions|results)\s+(?:found|available|about|regarding|for)/i,
+  /(?:appears? to (?:be|have))\s+(?:a )?(?:relatively )?(?:private|low[- ]profile|under[- ]the[- ]radar)/i,
+  /(?:not (?:much|a lot of|enough))\s+(?:information|news|coverage|data)/i,
+  /(?:I (?:could|was) )?(?:not |un)?able to (?:find|locate|identify)\s+(?:any )?(?:recent|specific|notable)/i,
+];
+
+function isNewsInconclusive(content: string): boolean {
+  return NEWS_INCONCLUSIVE_PATTERNS.some((p) => p.test(content));
 }
 
 const ICEBREAKER_PROMPT_TEMPLATE = fs.readFileSync(
@@ -123,11 +140,18 @@ async function fetchRecentNews(
 
     if (!content || content.length < 20) return null;
 
+    if (isInconclusiveResponse(content) || isNewsInconclusive(content)) {
+      log(`Perplexity returned inconclusive news for ${speakerName}, skipping`, "icebreaker");
+      return null;
+    }
+
     const text = content
       .replace(/\*\*/g, "")
       .replace(/\[\d+\]/g, "")
       .replace(/#{1,4}\s*/g, "")
       .trim();
+
+    if (text.length < 30) return null;
 
     return { text, citations };
   } catch (err: any) {

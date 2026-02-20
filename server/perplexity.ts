@@ -32,7 +32,7 @@ const INCONCLUSIVE_PATTERNS = [
   /(?:search (?:did not|didn'?t) (?:return|yield|produce))/i,
 ];
 
-function isInconclusiveResponse(content: string): boolean {
+export function isInconclusiveResponse(content: string): boolean {
   const lower = content.toLowerCase();
   if (INCONCLUSIVE_PATTERNS.some((p) => p.test(content))) return true;
   const inconclusiveCount = [
