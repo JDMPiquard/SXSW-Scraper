@@ -1,8 +1,12 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { storage } from "./storage";
-import { log } from "./index";
 import * as fs from "fs";
 import * as path from "path";
+
+function log(message: string, source: string = "icebreaker") {
+  const timestamp = new Date().toLocaleTimeString();
+  console.log(`${timestamp} [${source}] ${message}`);
+}
 
 const ICEBREAKER_PROMPT_TEMPLATE = fs.readFileSync(
   path.join(process.cwd(), "server", "prompts", "icebreaker.txt"),
