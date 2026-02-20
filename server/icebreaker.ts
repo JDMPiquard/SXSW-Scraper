@@ -2,6 +2,8 @@ import Anthropic from "@anthropic-ai/sdk";
 import { storage } from "./storage";
 import * as fs from "fs";
 import * as path from "path";
+import { v4 as uuidv4 } from "uuid";
+import { getPostHogClient, capturePerplexityLLMEvent } from "./posthog";
 
 function log(message: string, source: string = "icebreaker") {
   const timestamp = new Date().toLocaleTimeString();
@@ -59,6 +61,16 @@ async function fetchRecentNews(
     ? `Recent news about ${speakerName} at ${companyName}, or recent news about ${companyName}. Focus on notable achievements, product launches, announcements, or public appearances in the last 6 months.`
     : `Recent news about ${speakerName}. Focus on notable achievements, announcements, talks, or public appearances in the last 6 months.`;
 
+  const promptMessages = [
+    {
+      role: "system",
+      content:
+        "Provide a concise summary of recent news. Focus on facts. If no recent news is found, say so briefly.",
+    },
+    { role: "user", content: searchQuery },
+  ];
+  const startTime = Date.now();
+
   try {
     const response = await fetch(PERPLEXITY_API_URL, {
       method: "POST",
@@ -68,14 +80,7 @@ async function fetchRecentNews(
       },
       body: JSON.stringify({
         model: "sonar",
-        messages: [
-          {
-            role: "system",
-            content:
-              "Provide a concise summary of recent news. Focus on facts. If no recent news is found, say so briefly.",
-          },
-          { role: "user", content: searchQuery },
-        ],
+        messages: promptMessages,
         temperature: 0.1,
         top_p: 0.9,
         return_images: false,
@@ -85,6 +90,15 @@ async function fetchRecentNews(
     });
 
     if (!response.ok) {
+      const errText = await response.text();
+      capturePerplexityLLMEvent({
+        model: "sonar",
+        promptMessages,
+        latencyMs: Date.now() - startTime,
+        success: false,
+        error: `Perplexity API error ${response.status}: ${errText}`,
+        metadata: { task: "icebreaker_news_search", speaker: speakerName, company: companyName },
+      });
       log(
         `Perplexity news search failed: ${response.status}`,
         "icebreaker",
@@ -95,6 +109,18 @@ async function fetchRecentNews(
     const data = await response.json();
     const content = data.choices?.[0]?.message?.content || "";
     const citations: string[] = Array.isArray(data.citations) ? data.citations : [];
+
+    capturePerplexityLLMEvent({
+      model: "sonar",
+      promptMessages,
+      responseContent: content,
+      inputTokens: data.usage?.prompt_tokens,
+      outputTokens: data.usage?.completion_tokens,
+      latencyMs: Date.now() - startTime,
+      success: true,
+      metadata: { task: "icebreaker_news_search", speaker: speakerName, company: companyName, citationCount: citations.length },
+    });
+
     if (!content || content.length < 20) return null;
 
     const text = content
@@ -105,6 +131,14 @@ async function fetchRecentNews(
 
     return { text, citations };
   } catch (err: any) {
+    capturePerplexityLLMEvent({
+      model: "sonar",
+      promptMessages,
+      latencyMs: Date.now() - startTime,
+      success: false,
+      error: err.message,
+      metadata: { task: "icebreaker_news_search", speaker: speakerName, company: companyName },
+    });
     log(
       `Perplexity news search error: ${err.message}`,
       "icebreaker",
@@ -256,11 +290,42 @@ export async function generateIcebreakers(params: {
         : "",
     );
 
-  const response = await anthropic.messages.create({
-    model: "claude-sonnet-4-5",
-    max_tokens: 1024,
-    messages: [{ role: "user", content: prompt }],
-  });
+  const claudeModel = "claude-sonnet-4-5";
+  const claudeStartTime = Date.now();
+  const traceId = uuidv4();
+  let response: Anthropic.Message;
+
+  try {
+    response = await anthropic.messages.create({
+      model: claudeModel,
+      max_tokens: 1024,
+      messages: [{ role: "user", content: prompt }],
+    });
+  } catch (err: any) {
+    const phClient = getPostHogClient();
+    if (phClient) {
+      phClient.capture({
+        distinctId: userId || "anonymous",
+        event: "$ai_generation",
+        properties: {
+          $ai_provider: "anthropic",
+          $ai_model: claudeModel,
+          $ai_input: prompt,
+          $ai_output_choices: [],
+          $ai_latency: (Date.now() - claudeStartTime) / 1000,
+          $ai_is_error: true,
+          $ai_error: err.message,
+          $ai_trace_id: traceId,
+          task: "icebreaker_generation",
+          speaker: speakerName,
+          speakerCompany: speakerData.company,
+          usedPerplexity: !!recentNews,
+        },
+      });
+      phClient.flush().catch(() => {});
+    }
+    throw err;
+  }
 
   const textBlock = response.content.find((b) => b.type === "text");
   const rawText = textBlock?.text || "";
@@ -283,6 +348,35 @@ export async function generateIcebreakers(params: {
     parsed.icebreakers.length !== 3
   ) {
     throw new Error("Invalid icebreaker response structure");
+  }
+
+  const phClient = getPostHogClient();
+  if (phClient) {
+    phClient.capture({
+      distinctId: userId || "anonymous",
+      event: "$ai_generation",
+      properties: {
+        $ai_provider: "anthropic",
+        $ai_model: claudeModel,
+        $ai_input: prompt,
+        $ai_output_choices: [{ role: "assistant", content: rawText }],
+        $ai_latency: (Date.now() - claudeStartTime) / 1000,
+        $ai_is_error: false,
+        $ai_trace_id: traceId,
+        $ai_input_tokens: response.usage?.input_tokens,
+        $ai_output_tokens: response.usage?.output_tokens,
+        task: "icebreaker_generation",
+        speaker: speakerName,
+        speakerCompany: speakerData.company,
+        userName,
+        usedPerplexity: !!recentNews,
+        sourceLinksCount: recentNews?.citations?.length || 0,
+      },
+    });
+    phClient.flush().catch((err) => {
+      console.error("[PostHog] Failed to flush icebreaker event:", err.message);
+    });
+    log(`[PostHog] Captured icebreaker generation (trace: ${traceId})`, "icebreaker");
   }
 
   log(
