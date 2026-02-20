@@ -248,7 +248,7 @@ export async function generateIcebreakers(params: {
     );
 
   const response = await anthropic.messages.create({
-    model: "claude-sonnet-4-5-20250514",
+    model: "claude-sonnet-4-5",
     max_tokens: 1024,
     messages: [{ role: "user", content: prompt }],
   });
