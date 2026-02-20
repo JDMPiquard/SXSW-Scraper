@@ -1261,7 +1261,7 @@ export function registerMobileRoutes(app: Express): void {
 
   app.post("/api/mobile/icebreaker", optionalAuth, async (req, res) => {
     try {
-      const { speakerName, speakerCompany, query, usePerplexity } = req.body;
+      const { speakerName, speakerCompany, speakerId, query, usePerplexity } = req.body;
 
       if (!speakerName || typeof speakerName !== "string" || !speakerName.trim()) {
         return res.status(400).json({ message: "speakerName is required" });
@@ -1273,6 +1273,7 @@ export function registerMobileRoutes(app: Express): void {
         userId,
         speakerName: speakerName.trim(),
         speakerCompany: speakerCompany || undefined,
+        speakerId: speakerId ? Number(speakerId) : undefined,
         query: query || undefined,
         usePerplexity: usePerplexity !== false,
       });

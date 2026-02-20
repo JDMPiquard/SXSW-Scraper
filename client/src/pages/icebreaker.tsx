@@ -46,6 +46,7 @@ interface PresenterOption {
   company?: string;
   imageUrl?: string;
   eventCount: number;
+  entityId?: number;
 }
 
 const typeConfig = {
@@ -125,6 +126,7 @@ export default function IcebreakerPage() {
 
   const [speakerName, setSpeakerName] = useState("");
   const [speakerCompany, setSpeakerCompany] = useState("");
+  const [speakerId, setSpeakerId] = useState<number | undefined>(undefined);
   const [customQuery, setCustomQuery] = useState("");
   const [usePerplexity, setUsePerplexity] = useState(true);
   const [searchTerm, setSearchTerm] = useState("");
@@ -144,6 +146,7 @@ export default function IcebreakerPage() {
         userId: profile?.id || undefined,
         speakerName,
         speakerCompany: speakerCompany || undefined,
+        speakerId: speakerId || undefined,
         query: customQuery || undefined,
         usePerplexity,
       });
@@ -161,6 +164,7 @@ export default function IcebreakerPage() {
   const handleSelectPresenter = (p: PresenterOption) => {
     setSpeakerName(p.name);
     setSpeakerCompany(p.company || "");
+    setSpeakerId(p.entityId || undefined);
     setSearchTerm("");
     setShowSuggestions(false);
   };
@@ -205,6 +209,7 @@ export default function IcebreakerPage() {
                   const val = e.target.value;
                   if (!showSuggestions) {
                     setSpeakerName(val);
+                    setSpeakerId(undefined);
                     setSearchTerm(val);
                     if (val.length >= 2) setShowSuggestions(true);
                   } else {
@@ -258,6 +263,7 @@ export default function IcebreakerPage() {
                   className="w-full text-left px-3 py-2 border-t text-sm text-muted-foreground hover:bg-accent"
                   onClick={() => {
                     setSpeakerName(searchTerm);
+                    setSpeakerId(undefined);
                     setShowSuggestions(false);
                   }}
                   data-testid="button-use-custom-name"

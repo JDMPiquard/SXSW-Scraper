@@ -224,14 +224,48 @@ function buildSpeakerContext(speaker: {
   return parts.join("\n");
 }
 
+function buildEventsContext(events: { title: string; description?: string | null; date?: string | null; startTime?: string | null; venue?: string | null; tracks?: string[] | null; tags?: string[] | null }[]): string {
+  if (!events.length) return "";
+  const summaries = events.slice(0, 8).map((e) => {
+    const parts: string[] = [`- "${e.title}"`];
+    if (e.date) parts.push(`on ${e.date}${e.startTime ? ` at ${e.startTime}` : ""}`);
+    if (e.venue) parts.push(`at ${e.venue}`);
+    if (e.tracks?.length) parts.push(`[${e.tracks.join(", ")}]`);
+    if (e.description) {
+      const desc = e.description.replace(/<[^>]*>/g, "").trim();
+      if (desc.length > 200) {
+        parts.push(`— ${desc.substring(0, 200)}...`);
+      } else if (desc) {
+        parts.push(`— ${desc}`);
+      }
+    }
+    return parts.join(" ");
+  });
+  return summaries.join("\n");
+}
+
+function buildCompanyContext(companyName: string, companySpeakers: { name: string; title?: string }[], companyEnrichment?: { companySummary?: string | null; companyLocation?: string | null; companyWebsite?: string | null } | null): string {
+  const parts: string[] = [];
+  parts.push(`Company: ${companyName}`);
+  if (companyEnrichment?.companySummary) parts.push(`About: ${companyEnrichment.companySummary}`);
+  if (companyEnrichment?.companyLocation) parts.push(`Location: ${companyEnrichment.companyLocation}`);
+  if (companyEnrichment?.companyWebsite) parts.push(`Website: ${companyEnrichment.companyWebsite}`);
+  const colleagues = companySpeakers.filter((s) => s.title).slice(0, 5);
+  if (colleagues.length > 0) {
+    parts.push(`Other speakers from this company: ${colleagues.map((s) => `${s.name} (${s.title})`).join(", ")}`);
+  }
+  return parts.join("\n");
+}
+
 export async function generateIcebreakers(params: {
   userId?: string;
   speakerName: string;
   speakerCompany?: string;
+  speakerId?: number;
   query?: string;
   usePerplexity?: boolean;
 }): Promise<IcebreakerResponse> {
-  const { userId, speakerName, speakerCompany, query, usePerplexity } = params;
+  const { userId, speakerName, speakerCompany, speakerId, query, usePerplexity } = params;
 
   let userProfile: {
     name?: string | null;
@@ -250,21 +284,50 @@ export async function generateIcebreakers(params: {
 
   let speakerInfo: { name: string; title?: string; company?: string; bio?: string } | null = null;
   let enrichment: Awaited<ReturnType<typeof storage.getSpeakerEnrichment>> = null;
+  let speakerEvents: { title: string; description?: string | null; date?: string | null; startTime?: string | null; venue?: string | null; tracks?: string[] | null; tags?: string[] | null }[] = [];
 
   try {
-    const presenterData = await storage.getPresenterByName(speakerName);
+    let presenterData;
+    if (speakerId) {
+      presenterData = await storage.getPresenterByEntityId(speakerId);
+    }
+    if (!presenterData?.speaker) {
+      presenterData = await storage.getPresenterByName(speakerName);
+    }
     if (presenterData) {
       speakerInfo = presenterData.speaker;
       enrichment = presenterData.enrichment;
+      speakerEvents = presenterData.events;
     }
   } catch {
-    log(`Could not find presenter data for ${speakerName}, proceeding with minimal context`, "icebreaker");
+    log(`Could not find presenter data for ${speakerName}${speakerId ? ` (id: ${speakerId})` : ""}, proceeding with minimal context`, "icebreaker");
+  }
+
+  const resolvedCompany = speakerCompany || speakerInfo?.company;
+
+  let companySpeakers: { name: string; title?: string }[] = [];
+  let companyEnrichment: Awaited<ReturnType<typeof storage.getSpeakerEnrichment>> = null;
+  if (resolvedCompany) {
+    try {
+      const [speakers, companyData] = await Promise.all([
+        storage.getSpeakersByCompany(resolvedCompany),
+        storage.getCompanyEnrichments(resolvedCompany),
+      ]);
+      companySpeakers = speakers
+        .filter((s) => s.name !== (speakerInfo?.name || speakerName))
+        .map((s) => ({ name: s.name, title: s.title }));
+      if (companyData.length > 0) {
+        companyEnrichment = companyData[0];
+      }
+    } catch {
+      log(`Could not fetch company data for ${resolvedCompany}`, "icebreaker");
+    }
   }
 
   const speakerData = {
-    name: speakerName,
+    name: speakerInfo?.name || speakerName,
     title: speakerInfo?.title,
-    company: speakerCompany || speakerInfo?.company,
+    company: resolvedCompany,
     bio: speakerInfo?.bio,
     enrichment,
   };
@@ -272,7 +335,7 @@ export async function generateIcebreakers(params: {
   let recentNews: PerplexityNewsResult | null = null;
   if (usePerplexity !== false) {
     recentNews = await fetchRecentNews(
-      speakerName,
+      speakerData.name,
       speakerData.company || speakerCompany,
     );
   }
@@ -287,19 +350,36 @@ export async function generateIcebreakers(params: {
     ? ` at ${speakerData.company}`
     : "";
 
+  const eventsCtx = buildEventsContext(speakerEvents);
+  const companyCtx = resolvedCompany
+    ? buildCompanyContext(resolvedCompany, companySpeakers, companyEnrichment)
+    : "";
+
   const prompt = ICEBREAKER_PROMPT_TEMPLATE.replace(
     /\{\{USER_NAME\}\}/g,
     userName,
   )
     .replace(/\{\{USER_ROLE\}\}/g, userRole)
     .replace(/\{\{USER_COMPANY_CONTEXT\}\}/g, userCompanyCtx)
-    .replace(/\{\{SPEAKER_NAME\}\}/g, speakerName)
+    .replace(/\{\{SPEAKER_NAME\}\}/g, speakerData.name)
     .replace(/\{\{SPEAKER_ROLE\}\}/g, speakerRole)
     .replace(/\{\{SPEAKER_COMPANY_CONTEXT\}\}/g, speakerCompanyCtx)
     .replace(/\{\{USER_CONTEXT\}\}/g, buildUserContext(userProfile))
     .replace(
       /\{\{SPEAKER_CONTEXT\}\}/g,
       buildSpeakerContext(speakerData),
+    )
+    .replace(
+      /\{\{SPEAKER_EVENTS_CONTEXT\}\}/g,
+      eventsCtx
+        ? `## Their SXSW Sessions & Events\n\n${eventsCtx}`
+        : "",
+    )
+    .replace(
+      /\{\{COMPANY_CONTEXT\}\}/g,
+      companyCtx
+        ? `## Their Company\n\n${companyCtx}`
+        : "",
     )
     .replace(
       /\{\{RECENT_NEWS_CONTEXT\}\}/g,

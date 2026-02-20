@@ -1312,7 +1312,7 @@ export async function registerRoutes(
 
   app.post("/api/icebreaker", async (req, res) => {
     try {
-      const { userId, speakerName, speakerCompany, query, usePerplexity } = req.body;
+      const { userId, speakerName, speakerCompany, speakerId, query, usePerplexity } = req.body;
 
       if (!speakerName || typeof speakerName !== "string" || !speakerName.trim()) {
         return res.status(400).json({ message: "speakerName is required" });
@@ -1322,6 +1322,7 @@ export async function registerRoutes(
         userId: userId || undefined,
         speakerName: speakerName.trim(),
         speakerCompany: speakerCompany || undefined,
+        speakerId: speakerId ? Number(speakerId) : undefined,
         query: query || undefined,
         usePerplexity: usePerplexity !== false,
       });

@@ -12,6 +12,10 @@ Generate exactly 3 distinct icebreaker suggestions for how {{USER_NAME}} ({{USER
 
 {{SPEAKER_CONTEXT}}
 
+{{SPEAKER_EVENTS_CONTEXT}}
+
+{{COMPANY_CONTEXT}}
+
 {{RECENT_NEWS_CONTEXT}}
 
 ## Custom request: something the user wants you to bear in mind

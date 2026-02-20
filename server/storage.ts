@@ -54,7 +54,7 @@ export interface IStorage {
     enrichedPresenters: number;
     enrichedCompanies: number;
   }>;
-  getAllPresenters(): Promise<{ name: string; title?: string; company?: string; imageUrl?: string; eventCount: number }[]>;
+  getAllPresenters(): Promise<{ name: string; title?: string; company?: string; imageUrl?: string; eventCount: number; entityId?: number }[]>;
   getAllCompanies(): Promise<{ company: string; speakerCount: number; eventCount: number }[]>;
   getAllTracks(): Promise<{ track: string; eventCount: number }[]>;
   getAllEventTypes(): Promise<{ eventType: string; eventCount: number }[]>;
@@ -112,6 +112,12 @@ export interface IStorage {
   }>;
 
   getPresenterByName(name: string): Promise<{
+    speaker: { name: string; title?: string; company?: string; imageUrl?: string; bio?: string; speakerType?: string; entityId?: number; profileUrl?: string } | null;
+    events: SxswEvent[];
+    enrichment: SpeakerEnrichment | null;
+  }>;
+
+  getPresenterByEntityId(entityId: number): Promise<{
     speaker: { name: string; title?: string; company?: string; imageUrl?: string; bio?: string; speakerType?: string; entityId?: number; profileUrl?: string } | null;
     events: SxswEvent[];
     enrichment: SpeakerEnrichment | null;
@@ -287,13 +293,14 @@ export class DatabaseStorage implements IStorage {
     };
   }
 
-  async getAllPresenters(): Promise<{ name: string; title?: string; company?: string; imageUrl?: string; eventCount: number }[]> {
+  async getAllPresenters(): Promise<{ name: string; title?: string; company?: string; imageUrl?: string; eventCount: number; entityId?: number }[]> {
     const result = await db.execute(
       sql`SELECT 
         speaker->>'name' as name,
         (array_agg(speaker->>'title'))[1] as title,
         (array_agg(speaker->>'company'))[1] as company,
         (array_agg(speaker->>'imageUrl'))[1] as "imageUrl",
+        (array_agg((speaker->>'entityId')::int) FILTER (WHERE speaker->>'entityId' IS NOT NULL))[1] as "entityId",
         count(DISTINCT e.id)::int as "eventCount"
       FROM sxsw_events e, jsonb_array_elements(e.speakers::jsonb) AS speaker
       WHERE e.speakers IS NOT NULL AND speaker->>'name' IS NOT NULL
@@ -710,6 +717,49 @@ export class DatabaseStorage implements IStorage {
       }
     }
     const enrichment = await this.getSpeakerEnrichment(name, speakerInfo?.company || undefined);
+    return { speaker: speakerInfo, events, enrichment };
+  }
+
+  async getPresenterByEntityId(entityId: number): Promise<{
+    speaker: { name: string; title?: string; company?: string; imageUrl?: string; bio?: string; speakerType?: string; entityId?: number; profileUrl?: string } | null;
+    events: SxswEvent[];
+    enrichment: SpeakerEnrichment | null;
+  }> {
+    const allMatching = await db
+      .select()
+      .from(sxswEvents)
+      .where(
+        sql`EXISTS (
+          SELECT 1 FROM jsonb_array_elements(${sxswEvents.speakers}) AS s
+          WHERE (s->>'entityId')::int = ${entityId}
+        )`
+      )
+      .orderBy(sxswEvents.date, sxswEvents.startTime);
+
+    let speakerInfo = null;
+    for (const event of allMatching) {
+      const match = event.speakers?.find((s) => s.entityId === entityId);
+      if (match) {
+        speakerInfo = {
+          name: match.name,
+          title: match.title,
+          company: match.company,
+          imageUrl: match.imageUrl,
+          bio: match.bio,
+          speakerType: match.speakerType,
+          entityId: match.entityId,
+          profileUrl: match.profileUrl,
+        };
+        break;
+      }
+    }
+
+    if (!speakerInfo) {
+      return { speaker: null, events: [], enrichment: null };
+    }
+
+    const events = await this.getEventsBySpeakerName(speakerInfo.name);
+    const enrichment = await this.getSpeakerEnrichment(speakerInfo.name, speakerInfo.company || undefined);
     return { speaker: speakerInfo, events, enrichment };
   }
 
