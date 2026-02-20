@@ -96,7 +96,7 @@ export interface IStorage {
     company?: string;
     page?: number;
     limit?: number;
-  }): Promise<{ presenters: { name: string; title?: string; company?: string; imageUrl?: string; eventCount: number; enrichment?: SpeakerEnrichment | null }[]; total: number; page: number; limit: number; totalPages: number }>;
+  }): Promise<{ presenters: { name: string; title?: string; company?: string; imageUrl?: string; eventCount: number; entityId?: number; enrichment?: SpeakerEnrichment | null }[]; total: number; page: number; limit: number; totalPages: number }>;
 
   searchCompanies(params: {
     search?: string;
@@ -642,7 +642,7 @@ export class DatabaseStorage implements IStorage {
     company?: string;
     page?: number;
     limit?: number;
-  }): Promise<{ presenters: { name: string; title?: string; company?: string; imageUrl?: string; eventCount: number; enrichment?: SpeakerEnrichment | null }[]; total: number; page: number; limit: number; totalPages: number }> {
+  }): Promise<{ presenters: { name: string; title?: string; company?: string; imageUrl?: string; eventCount: number; entityId?: number; enrichment?: SpeakerEnrichment | null }[]; total: number; page: number; limit: number; totalPages: number }> {
     const page = Math.max(1, params.page || 1);
     const limit = Math.min(100, Math.max(1, params.limit || 20));
     const offset = (page - 1) * limit;
@@ -674,6 +674,7 @@ export class DatabaseStorage implements IStorage {
             (array_agg(speaker->>'title'))[1] as title,
             (array_agg(speaker->>'company'))[1] as company,
             (array_agg(speaker->>'imageUrl'))[1] as "imageUrl",
+            (array_agg((speaker->>'entityId')::int) FILTER (WHERE speaker->>'entityId' IS NOT NULL))[1] as "entityId",
             count(DISTINCT e.id)::int as "eventCount"
           FROM sxsw_events e, jsonb_array_elements(e.speakers::jsonb) AS speaker
           WHERE ${whereFragment}
