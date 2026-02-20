@@ -14,6 +14,8 @@ Generate exactly 3 distinct icebreaker suggestions for how {{USER_NAME}} ({{USER
 
 {{RECENT_NEWS_CONTEXT}}
 
+## Custom request: something the user wants you to bear in mind
+
 {{CUSTOM_QUERY_CONTEXT}}
 
 ## Requirements
