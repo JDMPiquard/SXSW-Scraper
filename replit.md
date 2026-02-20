@@ -34,6 +34,7 @@ The frontend, built with React, Vite, and TanStack Query, provides an interactiv
 - **User Profiles & Saved Items**: API endpoints to manage user profiles and allow users to save events, speakers, and companies. Profile quiz for personalization preferences.
 - **Cloudflare AI Search**: Integration with Cloudflare AutoRAG for AI-generated summaries and source document retrieval from R2.
 - **Mobile API**: Optimized endpoints for mobile consumption, supporting paginated event listings, presenter searches, and AI search with dual backend (Qdrant/R2) support.
+- **Icebreaker Generator**: AI-powered conversation starter tool using Claude Sonnet 4.5. Takes a user profile ID (optional) and speaker name, retrieves enrichment data from DB, optionally searches Perplexity for recent news, and generates 3 distinct icebreakers (casual, panel question, value-first). Prompt template in `server/prompts/icebreaker.txt`. API: `POST /api/icebreaker`. UI at `/icebreaker`.
 
 ## External Dependencies
 - **PostgreSQL**: Primary database for all structured data.

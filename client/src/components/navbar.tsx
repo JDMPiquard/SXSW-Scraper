@@ -1,12 +1,13 @@
 import { useAuth } from "@/lib/auth";
 import { Link, useLocation } from "wouter";
 import { Button } from "@/components/ui/button";
-import { Search, LayoutDashboard, Home, LogIn, LogOut, Loader2, Sparkles } from "lucide-react";
+import { Search, LayoutDashboard, Home, LogIn, LogOut, Loader2, Sparkles, MessageCircle } from "lucide-react";
 
 const navItems = [
   { href: "/", label: "Explore", icon: Home },
   { href: "/search", label: "AI Search", icon: Search },
   { href: "/itinerary", label: "Itinerary", icon: Sparkles },
+  { href: "/icebreaker", label: "Icebreaker", icon: MessageCircle },
   { href: "/admin", label: "Admin", icon: LayoutDashboard },
 ];
 

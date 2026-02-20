@@ -12,6 +12,7 @@ import Home from "@/pages/home";
 import Login from "@/pages/login";
 import Authenticate from "@/pages/authenticate";
 import ItineraryPlayground from "@/pages/itinerary-playground";
+import Icebreaker from "@/pages/icebreaker";
 
 function Router() {
   return (
@@ -20,6 +21,7 @@ function Router() {
       <Route path="/admin" component={Dashboard} />
       <Route path="/search" component={AiSearch} />
       <Route path="/itinerary" component={ItineraryPlayground} />
+      <Route path="/icebreaker" component={Icebreaker} />
       <Route path="/login" component={Login} />
       <Route path="/authenticate" component={Authenticate} />
       <Route component={NotFound} />

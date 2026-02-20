@@ -10,6 +10,7 @@ import { startUnofficialScraping, isUnofficialScrapingActive, cancelUnofficialSc
 import { uploadAllToR2, uploadAllToR2Background, uploadAllEventsToR2, uploadAllPeopleToR2, uploadAllCompaniesToR2, isR2Configured, getLastSyncResult, isR2SyncRunning, getR2SyncProgress, cancelR2Sync } from "./r2";
 import { isQdrantConfigured, isQdrantUrlConfigured, hasQdrantApiKey, ensureCollection, getCollectionInfo, getQdrantDocTypeCounts, uploadAllToQdrant, searchQdrant, rerankWithCloudflare, isRerankConfigured, getLastQdrantSyncResult, isQdrantSyncRunning, getQdrantSyncProgress, cancelQdrantSync, uploadAllPeopleToQdrant, uploadAllCompaniesToQdrant, uploadAllEntitiesToQdrant } from "./qdrant";
 import { enrichSpeaker, enrichCompany, isPerplexityConfigured } from "./perplexity";
+import { generateIcebreakers } from "./icebreaker";
 import { registerMobileRoutes } from "./mobile-routes";
 import { setupSwagger } from "./swagger";
 import { getPostHogClient } from "./posthog";
@@ -1305,6 +1306,29 @@ export async function registerRoutes(
       const saved = await storage.isEventSaved(req.params.id, req.params.eventId as string);
       res.json({ saved });
     } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  app.post("/api/icebreaker", async (req, res) => {
+    try {
+      const { userId, speakerName, speakerCompany, query, usePerplexity } = req.body;
+
+      if (!speakerName || typeof speakerName !== "string" || !speakerName.trim()) {
+        return res.status(400).json({ message: "speakerName is required" });
+      }
+
+      const result = await generateIcebreakers({
+        userId: userId || undefined,
+        speakerName: speakerName.trim(),
+        speakerCompany: speakerCompany || undefined,
+        query: query || undefined,
+        usePerplexity: usePerplexity !== false,
+      });
+
+      res.json(result);
+    } catch (err: any) {
+      log(`Icebreaker generation failed: ${err.message}`, "icebreaker");
       res.status(500).json({ message: err.message });
     }
   });
