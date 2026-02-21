@@ -1,7 +1,6 @@
 import { storage } from "./storage";
 import type { ContactEnrichmentData, NewsItem } from "@shared/schema";
 import { capturePerplexityLLMEvent } from "./posthog";
-import { isInconclusiveResponse } from "./perplexity";
 import * as fs from "fs";
 import * as path from "path";
 
@@ -92,47 +91,54 @@ function buildNewsPrompt(params: {
   return prompt.replace(/\n{3,}/g, "\n\n").trim();
 }
 
-const cleanMarkdown = (text: string) =>
-  text.replace(/\*\*/g, "").replace(/\[\d+\]/g, "").replace(/#{1,4}\s*/g, "").replace(/\n{3,}/g, "\n\n").trim();
-
-function extractField(cleaned: string, label: string, allLabels: string[]): string {
-  const nextPattern = allLabels.filter(l => l !== label).map(l => l + ":?").join("|");
-  const regex = new RegExp(`${label}:?\\s*([\\s\\S]*?)(?=${nextPattern}|$)`, "i");
-  const match = cleaned.match(regex);
-  if (!match) return "";
-  const val = match[1].replace(/\n{3,}/g, "\n\n").trim();
-  return (val.toLowerCase() === "n/a" || val.toLowerCase() === "unknown" || val.toLowerCase() === "not found") ? "" : val;
-}
-
-function parseNewsJson(content: string): { personNews: NewsItem[]; companyNews: NewsItem[] } {
+function parseJsonResponse(content: string): Record<string, any> {
   try {
     let jsonStr = content.trim();
     const fenceMatch = jsonStr.match(/```(?:json)?\s*([\s\S]*?)```/);
     if (fenceMatch) {
       jsonStr = fenceMatch[1].trim();
     }
-    const parsed = JSON.parse(jsonStr);
-    const personNews = (parsed.personNews || []).map((item: any) => ({
-      headline: item.headline || "",
-      summary: item.summary || "",
-      source: item.source || undefined,
-      url: item.url || undefined,
-      date: item.date || undefined,
-    })).filter((item: NewsItem) => item.headline && item.summary);
-
-    const companyNews = (parsed.companyNews || []).map((item: any) => ({
-      headline: item.headline || "",
-      summary: item.summary || "",
-      source: item.source || undefined,
-      url: item.url || undefined,
-      date: item.date || undefined,
-    })).filter((item: NewsItem) => item.headline && item.summary);
-
-    return { personNews, companyNews };
+    const firstBrace = jsonStr.indexOf("{");
+    const lastBrace = jsonStr.lastIndexOf("}");
+    if (firstBrace !== -1 && lastBrace !== -1) {
+      jsonStr = jsonStr.substring(firstBrace, lastBrace + 1);
+    }
+    return JSON.parse(jsonStr);
   } catch (err) {
-    log(`Failed to parse news JSON: ${err}`);
-    return { personNews: [], companyNews: [] };
+    log(`Failed to parse JSON response: ${err}`);
+    return {};
   }
+}
+
+function cleanValue(val: any): string | undefined {
+  if (!val || typeof val !== "string") return undefined;
+  const trimmed = val.trim();
+  if (!trimmed || trimmed.toLowerCase() === "n/a" || trimmed.toLowerCase() === "unknown" || trimmed.toLowerCase() === "not found" || trimmed.toLowerCase() === "not available") {
+    return undefined;
+  }
+  return trimmed;
+}
+
+function parseNewsJson(content: string): { personNews: NewsItem[]; companyNews: NewsItem[] } {
+  const parsed = parseJsonResponse(content);
+
+  const personNews = (parsed.personNews || []).map((item: any) => ({
+    headline: item.headline || "",
+    summary: item.summary || "",
+    source: item.source || undefined,
+    url: item.url || undefined,
+    date: item.date || undefined,
+  })).filter((item: NewsItem) => item.headline && item.summary);
+
+  const companyNews = (parsed.companyNews || []).map((item: any) => ({
+    headline: item.headline || "",
+    summary: item.summary || "",
+    source: item.source || undefined,
+    url: item.url || undefined,
+    date: item.date || undefined,
+  })).filter((item: NewsItem) => item.headline && item.summary);
+
+  return { personNews, companyNews };
 }
 
 async function callPerplexity(
@@ -238,7 +244,7 @@ export async function enrichContact(contactId: string): Promise<void> {
     });
 
     const personMessages = [
-      { role: "system", content: "You are a professional researcher specializing in finding detailed information about people from their email addresses and available context. Be thorough and precise. Search deeply for the person's professional background, current role, expertise, and social profiles. Only include information you can verify from real sources." },
+      { role: "system", content: "You are a professional researcher specializing in finding detailed information about people from their email addresses and available context. Be thorough and precise. Search deeply for the person's professional background, current role, expertise, and social profiles. Only include information you can verify from real sources. Always respond with valid JSON only, no markdown formatting." },
       { role: "user", content: personPrompt },
     ];
 
@@ -248,46 +254,40 @@ export async function enrichContact(contactId: string): Promise<void> {
       emailDomain: contact.emailDomain,
     });
 
-    const personCleaned = cleanMarkdown(personResult.content);
-    const personLabels = [
-      "PERSON_SUMMARY", "PERSON_ROLE", "PERSON_LOCATION", "KEY_INTERESTS",
-      "LINKEDIN", "TWITTER", "COMPANY_NAME", "COMPANY_SUMMARY",
-      "COMPANY_INDUSTRY", "COMPANY_SIZE", "COMPANY_LOCATION", "COMPANY_WEBSITE", "COMPANY_LINKEDIN",
-    ];
+    const personData = parseJsonResponse(personResult.content);
+    log(`Person search result keys: ${Object.keys(personData).join(", ")}`);
 
     let resolvedPersonName = "";
     let resolvedCompanyName = contact.companyName || "";
 
-    if (!isInconclusiveResponse(personResult.content)) {
-      enrichmentData.personSummary = extractField(personCleaned, "PERSON_SUMMARY", personLabels) || undefined;
-      enrichmentData.personRole = extractField(personCleaned, "PERSON_ROLE", personLabels) || undefined;
-      enrichmentData.personLocation = extractField(personCleaned, "PERSON_LOCATION", personLabels) || undefined;
-      enrichmentData.keyInterests = extractField(personCleaned, "KEY_INTERESTS", personLabels) || undefined;
-      enrichmentData.linkedinUrl = extractField(personCleaned, "LINKEDIN", personLabels) || undefined;
-      enrichmentData.twitterUrl = extractField(personCleaned, "TWITTER", personLabels) || undefined;
-      enrichmentData.companySummary = extractField(personCleaned, "COMPANY_SUMMARY", personLabels) || undefined;
-      enrichmentData.companyIndustry = extractField(personCleaned, "COMPANY_INDUSTRY", personLabels) || undefined;
-      enrichmentData.companySize = extractField(personCleaned, "COMPANY_SIZE", personLabels) || undefined;
-      enrichmentData.companyLocation = extractField(personCleaned, "COMPANY_LOCATION", personLabels) || undefined;
-      enrichmentData.companyWebsite = extractField(personCleaned, "COMPANY_WEBSITE", personLabels) || undefined;
-      enrichmentData.companyLinkedin = extractField(personCleaned, "COMPANY_LINKEDIN", personLabels) || undefined;
+    enrichmentData.personSummary = cleanValue(personData.personSummary);
+    enrichmentData.personRole = cleanValue(personData.personRole);
+    enrichmentData.personLocation = cleanValue(personData.personLocation);
+    enrichmentData.keyInterests = cleanValue(personData.keyInterests);
+    enrichmentData.linkedinUrl = cleanValue(personData.linkedinUrl);
+    enrichmentData.twitterUrl = cleanValue(personData.twitterUrl);
+    enrichmentData.companySummary = cleanValue(personData.companySummary);
+    enrichmentData.companyIndustry = cleanValue(personData.companyIndustry);
+    enrichmentData.companySize = cleanValue(personData.companySize);
+    enrichmentData.companyLocation = cleanValue(personData.companyLocation);
+    enrichmentData.companyWebsite = cleanValue(personData.companyWebsite);
+    enrichmentData.companyLinkedin = cleanValue(personData.companyLinkedin);
 
-      const extractedCompanyName = extractField(personCleaned, "COMPANY_NAME", personLabels);
-      if (extractedCompanyName) {
-        resolvedCompanyName = extractedCompanyName;
-      }
+    const extractedCompanyName = cleanValue(personData.companyName);
+    if (extractedCompanyName) {
+      resolvedCompanyName = extractedCompanyName;
+    }
 
-      if (enrichmentData.personSummary) {
-        const nameFromSummary = enrichmentData.personSummary.split(/\s+(is|serves|works|leads|founded|co-founded)/i)[0];
-        if (nameFromSummary && nameFromSummary.length < 60) {
-          resolvedPersonName = nameFromSummary.trim();
-        }
-      }
-      if (contact.firstName || contact.lastName) {
-        resolvedPersonName = `${contact.firstName || ""} ${contact.lastName || ""}`.trim();
+    if (contact.firstName || contact.lastName) {
+      resolvedPersonName = `${contact.firstName || ""} ${contact.lastName || ""}`.trim();
+    } else if (enrichmentData.personSummary) {
+      const nameFromSummary = enrichmentData.personSummary.split(/\s+(is|serves|works|leads|founded|co-founded)/i)[0];
+      if (nameFromSummary && nameFromSummary.length < 60) {
+        resolvedPersonName = nameFromSummary.trim();
       }
     }
 
+    log(`Person enrichment: summary=${!!enrichmentData.personSummary}, role=${enrichmentData.personRole || "none"}, name=${resolvedPersonName || "none"}`);
     allCitations = [...allCitations, ...personResult.citations];
 
     if (!enrichmentData.companySummary || enrichmentData.companySummary.length < 20) {
@@ -299,7 +299,7 @@ export async function enrichContact(contactId: string): Promise<void> {
       });
 
       const companyMessages = [
-        { role: "system", content: "You are a business research specialist. Provide detailed, factual information about companies based on their domain name and available context." },
+        { role: "system", content: "You are a business research specialist. Provide detailed, factual information about companies based on their domain name and available context. Always respond with valid JSON only, no markdown formatting." },
         { role: "user", content: companyPrompt },
       ];
 
@@ -308,36 +308,30 @@ export async function enrichContact(contactId: string): Promise<void> {
         companyName: contact.companyName,
       });
 
-      const companyCleaned = cleanMarkdown(companyResult.content);
-      const companyLabels = [
-        "COMPANY_NAME", "COMPANY_SUMMARY", "COMPANY_INDUSTRY", "COMPANY_SIZE",
-        "COMPANY_LOCATION", "COMPANY_WEBSITE", "COMPANY_LINKEDIN", "KEY_PRODUCTS",
-      ];
+      const companyData = parseJsonResponse(companyResult.content);
 
-      if (!isInconclusiveResponse(companyResult.content)) {
-        if (!enrichmentData.companySummary) {
-          enrichmentData.companySummary = extractField(companyCleaned, "COMPANY_SUMMARY", companyLabels) || undefined;
-        }
-        if (!enrichmentData.companyIndustry) {
-          enrichmentData.companyIndustry = extractField(companyCleaned, "COMPANY_INDUSTRY", companyLabels) || undefined;
-        }
-        if (!enrichmentData.companySize) {
-          enrichmentData.companySize = extractField(companyCleaned, "COMPANY_SIZE", companyLabels) || undefined;
-        }
-        if (!enrichmentData.companyLocation) {
-          enrichmentData.companyLocation = extractField(companyCleaned, "COMPANY_LOCATION", companyLabels) || undefined;
-        }
-        if (!enrichmentData.companyWebsite) {
-          enrichmentData.companyWebsite = extractField(companyCleaned, "COMPANY_WEBSITE", companyLabels) || undefined;
-        }
-        if (!enrichmentData.companyLinkedin) {
-          enrichmentData.companyLinkedin = extractField(companyCleaned, "COMPANY_LINKEDIN", companyLabels) || undefined;
-        }
+      if (!enrichmentData.companySummary) {
+        enrichmentData.companySummary = cleanValue(companyData.companySummary);
+      }
+      if (!enrichmentData.companyIndustry) {
+        enrichmentData.companyIndustry = cleanValue(companyData.companyIndustry);
+      }
+      if (!enrichmentData.companySize) {
+        enrichmentData.companySize = cleanValue(companyData.companySize);
+      }
+      if (!enrichmentData.companyLocation) {
+        enrichmentData.companyLocation = cleanValue(companyData.companyLocation);
+      }
+      if (!enrichmentData.companyWebsite) {
+        enrichmentData.companyWebsite = cleanValue(companyData.companyWebsite);
+      }
+      if (!enrichmentData.companyLinkedin) {
+        enrichmentData.companyLinkedin = cleanValue(companyData.companyLinkedin);
+      }
 
-        const extractedName = extractField(companyCleaned, "COMPANY_NAME", companyLabels);
-        if (extractedName && !resolvedCompanyName) {
-          resolvedCompanyName = extractedName;
-        }
+      const extractedName = cleanValue(companyData.companyName);
+      if (extractedName && !resolvedCompanyName) {
+        resolvedCompanyName = extractedName;
       }
 
       allCitations = [...allCitations, ...companyResult.citations];

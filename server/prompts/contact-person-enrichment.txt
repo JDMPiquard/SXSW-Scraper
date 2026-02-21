@@ -8,18 +8,28 @@ EMAIL DOMAIN: {{EMAIL_DOMAIN}}
 {{COMPANY_NAME_LINE}}
 {{COMPANY_URL_LINE}}
 
-Using all available clues (the email address structure, domain name, and any provided names/company info), identify who this person is and provide the following structured information:
+Using all available clues (the email address structure, domain name, and any provided names/company info), identify who this person is.
 
-PERSON_SUMMARY: A 4-6 sentence professional summary about this person, covering their current role, background, notable achievements, and expertise. If you cannot identify a specific person, analyze the email domain and provide what you can determine about someone at this organization.
-PERSON_ROLE: Their current job title or role (e.g. "VP of Engineering", "Founder & CEO"). Write "Unknown" if not found.
-PERSON_LOCATION: The city and country where the person is likely based (e.g. "Austin, TX, USA"). Write "Unknown" if not found.
-KEY_INTERESTS: A comma-separated list of their key professional interests, expertise areas, or topics they are known for. Write "Unknown" if not found.
-LINKEDIN: Their LinkedIn profile URL if available (e.g. "https://linkedin.com/in/username"). Write "N/A" if not found.
-TWITTER: Their Twitter/X profile URL if available (e.g. "https://x.com/username"). Write "N/A" if not found.
-COMPANY_NAME: The name of the company they work for or that owns the email domain. Write "Unknown" if not found.
-COMPANY_SUMMARY: A 3-4 sentence summary about their company including what it does, its mission, and market position.
-COMPANY_INDUSTRY: The primary industry or sector (e.g. "Technology", "Media", "Healthcare"). Write "Unknown" if not found.
-COMPANY_SIZE: Approximate company size or employee count (e.g. "500+ employees", "Startup", "Enterprise"). Write "Unknown" if not found.
-COMPANY_LOCATION: The city and country where the company is headquartered. Write "Unknown" if not found.
-COMPANY_WEBSITE: The company's official website URL. Write "N/A" if not found.
-COMPANY_LINKEDIN: The company's LinkedIn page URL. Write "N/A" if not found.
+Respond in EXACTLY this JSON format (no markdown, no code fences, just pure JSON):
+{
+  "personSummary": "A 4-6 sentence professional summary about this person covering their current role, background, notable achievements, and expertise",
+  "personRole": "Their current job title or role",
+  "personLocation": "City, State/Country where they are based",
+  "keyInterests": "Comma-separated list of professional interests, expertise areas, or topics they are known for",
+  "linkedinUrl": "LinkedIn profile URL if found",
+  "twitterUrl": "Twitter/X profile URL if found",
+  "companyName": "Name of their company or the company that owns the email domain",
+  "companySummary": "A 3-4 sentence summary about their company including what it does, its mission, and market position",
+  "companyIndustry": "Primary industry or sector",
+  "companySize": "Approximate company size or employee count",
+  "companyLocation": "City, State/Country where the company is headquartered",
+  "companyWebsite": "Company official website URL",
+  "companyLinkedin": "Company LinkedIn page URL"
+}
+
+Rules:
+- If you cannot find information for a field, set its value to an empty string ""
+- Do NOT use "Unknown", "N/A", or "Not found" as values - use empty string instead
+- Focus especially on identifying the PERSON - their role, background, expertise, and professional summary
+- If you cannot identify the specific person, still try to determine what role someone with this email pattern might have at the organization
+- Return ONLY valid JSON, no other text
