@@ -9,6 +9,7 @@ import { optionalAuth } from "./stytch";
 import { runItineraryAgent } from "./agent/itinerary-agent";
 import type { ItineraryRequest } from "./agent/types";
 import { generateIcebreakers } from "./icebreaker";
+import { parseEmail, enrichContact, isPerplexityConfiguredForContacts } from "./contact-enrichment";
 
 const saveSpeakerSchema = z.object({
   speakerName: z.string().min(1).max(500),
@@ -1283,6 +1284,155 @@ export function registerMobileRoutes(app: Express): void {
       res.json(result);
     } catch (err: any) {
       console.error(`[icebreaker] Mobile icebreaker generation failed: ${err.message}`);
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  const addContactSchema = z.object({
+    email: z.string().email().min(1),
+    firstName: z.string().max(200).optional(),
+    lastName: z.string().max(200).optional(),
+    companyName: z.string().max(500).optional(),
+    companyUrl: z.string().url().max(1000).optional().or(z.literal("")),
+    phone: z.string().max(50).optional(),
+  });
+
+  app.post("/api/mobile/contacts", optionalAuth, async (req, res) => {
+    try {
+      const parsed = addContactSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ message: "Invalid input", errors: parsed.error.errors });
+      }
+
+      const { email, firstName, lastName, companyName, companyUrl, phone } = parsed.data;
+      const { local, domain } = parseEmail(email);
+
+      if (!local || !domain) {
+        return res.status(400).json({ message: "Invalid email address format" });
+      }
+
+      if (!isPerplexityConfiguredForContacts()) {
+        return res.status(503).json({ message: "Perplexity API is not configured. Contact enrichment is unavailable." });
+      }
+
+      const userProfileId = (req as any).auth?.profile?.id || null;
+
+      const contact = await storage.createContact({
+        email: email.toLowerCase().trim(),
+        emailLocal: local,
+        emailDomain: domain,
+        firstName: firstName || null,
+        lastName: lastName || null,
+        companyName: companyName || null,
+        companyUrl: (companyUrl && companyUrl.length > 0) ? companyUrl : null,
+        phone: phone || null,
+        userProfileId,
+        enrichmentData: null,
+        enrichmentStatus: "pending",
+        enrichmentCitations: null,
+      });
+
+      enrichContact(contact.id).catch((err) => {
+        console.error(`[contacts] Background enrichment failed for ${contact.id}: ${err.message}`);
+      });
+
+      res.status(201).json({
+        id: contact.id,
+        email: contact.email,
+        emailLocal: contact.emailLocal,
+        emailDomain: contact.emailDomain,
+        firstName: contact.firstName,
+        lastName: contact.lastName,
+        companyName: contact.companyName,
+        companyUrl: contact.companyUrl,
+        phone: contact.phone,
+        enrichmentStatus: contact.enrichmentStatus,
+        message: "Contact created. Enrichment is processing in the background.",
+      });
+    } catch (err: any) {
+      console.error(`[contacts] Failed to create contact: ${err.message}`);
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  app.get("/api/mobile/contacts/:id", optionalAuth, async (req, res) => {
+    try {
+      const contact = await storage.getContactById(req.params.id);
+      if (!contact) {
+        return res.status(404).json({ message: "Contact not found" });
+      }
+      res.json(contact);
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  app.get("/api/contacts", async (_req, res) => {
+    try {
+      const allContacts = await storage.getAllContacts();
+      res.json(allContacts);
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  app.get("/api/contacts/:id", async (req, res) => {
+    try {
+      const contact = await storage.getContactById(req.params.id);
+      if (!contact) {
+        return res.status(404).json({ message: "Contact not found" });
+      }
+      res.json(contact);
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  app.post("/api/contacts", async (req, res) => {
+    try {
+      const parsed = addContactSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ message: "Invalid input", errors: parsed.error.errors });
+      }
+
+      const { email, firstName, lastName, companyName, companyUrl, phone } = parsed.data;
+      const { local, domain } = parseEmail(email);
+
+      if (!local || !domain) {
+        return res.status(400).json({ message: "Invalid email address format" });
+      }
+
+      if (!isPerplexityConfiguredForContacts()) {
+        return res.status(503).json({ message: "Perplexity API is not configured. Contact enrichment is unavailable." });
+      }
+
+      const contact = await storage.createContact({
+        email: email.toLowerCase().trim(),
+        emailLocal: local,
+        emailDomain: domain,
+        firstName: firstName || null,
+        lastName: lastName || null,
+        companyName: companyName || null,
+        companyUrl: (companyUrl && companyUrl.length > 0) ? companyUrl : null,
+        phone: phone || null,
+        userProfileId: null,
+        enrichmentData: null,
+        enrichmentStatus: "pending",
+        enrichmentCitations: null,
+      });
+
+      enrichContact(contact.id).catch((err) => {
+        console.error(`[contacts] Background enrichment failed for ${contact.id}: ${err.message}`);
+      });
+
+      res.status(201).json({
+        id: contact.id,
+        email: contact.email,
+        enrichmentStatus: contact.enrichmentStatus,
+        message: "Contact created. Enrichment is processing in the background.",
+      });
+    } catch (err: any) {
+      console.error(`[contacts] Failed to create contact: ${err.message}`);
       res.status(500).json({ message: err.message });
     }
   });

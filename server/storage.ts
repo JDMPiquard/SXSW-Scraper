@@ -14,6 +14,9 @@ import {
   type SavedSpeaker,
   type SavedCompany,
   type UserPreferences,
+  type Contact,
+  type InsertContact,
+  type ContactEnrichmentData,
   users,
   sxswEvents,
   scrapeJobs,
@@ -22,6 +25,7 @@ import {
   savedEvents,
   savedSpeakers,
   savedCompanies,
+  contacts,
 } from "@shared/schema";
 import { eq, desc, and, sql, or } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
@@ -153,6 +157,13 @@ export interface IStorage {
   isCompanySaved(userProfileId: string, companyName: string): Promise<boolean>;
 
   updateUserPreferences(id: string, preferences: UserPreferences): Promise<UserProfile | undefined>;
+
+  createContact(contact: InsertContact): Promise<Contact>;
+  getContactById(id: string): Promise<Contact | undefined>;
+  getContactsByUserProfileId(userProfileId: string): Promise<Contact[]>;
+  updateContactEnrichment(id: string, enrichmentData: ContactEnrichmentData, citations: string[]): Promise<Contact | undefined>;
+  updateContactEnrichmentStatus(id: string, status: string): Promise<void>;
+  getAllContacts(): Promise<Contact[]>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -1033,6 +1044,49 @@ export class DatabaseStorage implements IStorage {
       .where(eq(userProfiles.id, id))
       .returning();
     return result;
+  }
+
+  async createContact(contact: InsertContact): Promise<Contact> {
+    const [result] = await db.insert(contacts).values(contact).returning();
+    return result;
+  }
+
+  async getContactById(id: string): Promise<Contact | undefined> {
+    const [result] = await db.select().from(contacts).where(eq(contacts.id, id));
+    return result;
+  }
+
+  async getContactsByUserProfileId(userProfileId: string): Promise<Contact[]> {
+    return db
+      .select()
+      .from(contacts)
+      .where(eq(contacts.userProfileId, userProfileId))
+      .orderBy(desc(contacts.createdAt));
+  }
+
+  async updateContactEnrichment(id: string, enrichmentData: ContactEnrichmentData, citations: string[]): Promise<Contact | undefined> {
+    const [result] = await db
+      .update(contacts)
+      .set({
+        enrichmentData,
+        enrichmentStatus: "completed",
+        enrichmentCitations: citations,
+        enrichedAt: new Date(),
+      })
+      .where(eq(contacts.id, id))
+      .returning();
+    return result;
+  }
+
+  async updateContactEnrichmentStatus(id: string, status: string): Promise<void> {
+    await db
+      .update(contacts)
+      .set({ enrichmentStatus: status })
+      .where(eq(contacts.id, id));
+  }
+
+  async getAllContacts(): Promise<Contact[]> {
+    return db.select().from(contacts).orderBy(desc(contacts.createdAt));
   }
 }
 

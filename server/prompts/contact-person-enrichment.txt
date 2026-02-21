@@ -1,0 +1,25 @@
+I need you to research and identify the person behind this email address and provide a comprehensive professional profile.
+
+EMAIL ADDRESS: {{EMAIL}}
+EMAIL USERNAME: {{EMAIL_LOCAL}}
+EMAIL DOMAIN: {{EMAIL_DOMAIN}}
+{{FIRST_NAME_LINE}}
+{{LAST_NAME_LINE}}
+{{COMPANY_NAME_LINE}}
+{{COMPANY_URL_LINE}}
+
+Using all available clues (the email address structure, domain name, and any provided names/company info), identify who this person is and provide the following structured information:
+
+PERSON_SUMMARY: A 4-6 sentence professional summary about this person, covering their current role, background, notable achievements, and expertise. If you cannot identify a specific person, analyze the email domain and provide what you can determine about someone at this organization.
+PERSON_ROLE: Their current job title or role (e.g. "VP of Engineering", "Founder & CEO"). Write "Unknown" if not found.
+PERSON_LOCATION: The city and country where the person is likely based (e.g. "Austin, TX, USA"). Write "Unknown" if not found.
+KEY_INTERESTS: A comma-separated list of their key professional interests, expertise areas, or topics they are known for. Write "Unknown" if not found.
+LINKEDIN: Their LinkedIn profile URL if available (e.g. "https://linkedin.com/in/username"). Write "N/A" if not found.
+TWITTER: Their Twitter/X profile URL if available (e.g. "https://x.com/username"). Write "N/A" if not found.
+COMPANY_NAME: The name of the company they work for or that owns the email domain. Write "Unknown" if not found.
+COMPANY_SUMMARY: A 3-4 sentence summary about their company including what it does, its mission, and market position.
+COMPANY_INDUSTRY: The primary industry or sector (e.g. "Technology", "Media", "Healthcare"). Write "Unknown" if not found.
+COMPANY_SIZE: Approximate company size or employee count (e.g. "500+ employees", "Startup", "Enterprise"). Write "Unknown" if not found.
+COMPANY_LOCATION: The city and country where the company is headquartered. Write "Unknown" if not found.
+COMPANY_WEBSITE: The company's official website URL. Write "N/A" if not found.
+COMPANY_LINKEDIN: The company's LinkedIn page URL. Write "N/A" if not found.

@@ -208,3 +208,45 @@ export const insertSavedCompanySchema = createInsertSchema(savedCompanies).omit(
 
 export type InsertSavedCompany = z.infer<typeof insertSavedCompanySchema>;
 export type SavedCompany = typeof savedCompanies.$inferSelect;
+
+export interface ContactEnrichmentData {
+  personSummary?: string;
+  personRole?: string;
+  personLocation?: string;
+  keyInterests?: string;
+  linkedinUrl?: string;
+  twitterUrl?: string;
+  companySummary?: string;
+  companyIndustry?: string;
+  companySize?: string;
+  companyLocation?: string;
+  companyWebsite?: string;
+  companyLinkedin?: string;
+}
+
+export const contacts = pgTable("contacts", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  userProfileId: varchar("user_profile_id").references(() => userProfiles.id, { onDelete: "cascade" }),
+  email: text("email").notNull(),
+  emailLocal: text("email_local").notNull(),
+  emailDomain: text("email_domain").notNull(),
+  firstName: text("first_name"),
+  lastName: text("last_name"),
+  companyName: text("company_name"),
+  companyUrl: text("company_url"),
+  phone: text("phone"),
+  enrichmentData: jsonb("enrichment_data").$type<ContactEnrichmentData>(),
+  enrichmentStatus: text("enrichment_status").default("pending"),
+  enrichmentCitations: text("enrichment_citations").array(),
+  createdAt: timestamp("created_at").defaultNow(),
+  enrichedAt: timestamp("enriched_at"),
+});
+
+export const insertContactSchema = createInsertSchema(contacts).omit({
+  id: true,
+  createdAt: true,
+  enrichedAt: true,
+});
+
+export type InsertContact = z.infer<typeof insertContactSchema>;
+export type Contact = typeof contacts.$inferSelect;

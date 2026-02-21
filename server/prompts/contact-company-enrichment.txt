@@ -1,0 +1,16 @@
+Research the company associated with this email domain and provide comprehensive company information.
+
+EMAIL DOMAIN: {{EMAIL_DOMAIN}}
+{{COMPANY_NAME_LINE}}
+{{COMPANY_URL_LINE}}
+
+Using the domain name and any provided company information, identify the company and provide the following structured information:
+
+COMPANY_NAME: The official name of the company that owns this domain.
+COMPANY_SUMMARY: A 4-6 sentence summary about the company including what it does, its mission, founding story, and significance in its industry.
+COMPANY_INDUSTRY: The primary industry or sector the company operates in (e.g. "Technology", "Media", "Healthcare"). Write "Unknown" if not found.
+COMPANY_SIZE: Approximate company size or employee count if known (e.g. "500+ employees", "Startup", "Enterprise"). Write "Unknown" if not found.
+COMPANY_LOCATION: The city and country where the company is headquartered (e.g. "San Francisco, CA, USA"). Write "Unknown" if not found.
+COMPANY_WEBSITE: The company's official website URL (e.g. "https://example.com"). Write "N/A" if not found.
+COMPANY_LINKEDIN: The company's LinkedIn page URL. Write "N/A" if not found.
+KEY_PRODUCTS: A comma-separated list of the company's key products, services, or notable projects. Write "N/A" if not found.
