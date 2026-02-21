@@ -1,0 +1,34 @@
+Search for the most recent and relevant news about this person and their company. Focus on news from the past 12 months.
+
+{{PERSON_CONTEXT}}
+{{COMPANY_CONTEXT}}
+
+Find and summarize relevant recent news, announcements, press releases, interviews, blog posts, or public appearances for BOTH the person and the company separately.
+
+Respond in EXACTLY this JSON format (no markdown, no code fences):
+{
+  "personNews": [
+    {
+      "headline": "Short headline describing the news",
+      "summary": "2-3 sentence summary of the news item",
+      "source": "Name of the publication or source",
+      "date": "Approximate date if available (e.g. January 2026, Q1 2026)"
+    }
+  ],
+  "companyNews": [
+    {
+      "headline": "Short headline describing the news",
+      "summary": "2-3 sentence summary of the news item",
+      "source": "Name of the publication or source",
+      "date": "Approximate date if available (e.g. January 2026, Q1 2026)"
+    }
+  ]
+}
+
+Rules:
+- Return up to 5 news items per category (person and company)
+- If no news is found for a category, return an empty array
+- Only include verifiable news items with real sources
+- Sort by most recent first
+- Do not fabricate news items
+- Return ONLY valid JSON, no other text

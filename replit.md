@@ -141,10 +141,11 @@ Located in `server/agent/` with clean separation of concerns:
 ## Contact Enrichment
 
 ### Architecture
-- **`server/contact-enrichment.ts`** — Core enrichment logic: email parsing, Perplexity person/company search, PostHog tracking
+- **`server/contact-enrichment.ts`** — Core enrichment logic: email parsing, Perplexity person/company/news search, PostHog tracking
 - **`server/prompts/contact-person-enrichment.txt`** — Configurable prompt template for person research via Perplexity
 - **`server/prompts/contact-company-enrichment.txt`** — Configurable prompt template for company research via Perplexity
-- **`shared/schema.ts`** — `contacts` table with input fields, enrichment JSONB data, status tracking
+- **`server/prompts/contact-news-enrichment.txt`** — Configurable prompt template for recent news search about person and company
+- **`shared/schema.ts`** — `contacts` table with input fields, enrichment JSONB data (including news items), status tracking
 - **`client/src/pages/contacts.tsx`** — Frontend testing UI at `/contacts`
 
 ### How It Works
@@ -152,8 +153,9 @@ Located in `server/agent/` with clean separation of concerns:
 2. Email is parsed into local part and domain (e.g., `jane.smith` + `company.com`)
 3. A Perplexity person search uses all available signals (email, name, company, domain) to identify the person
 4. If company data is insufficient, a second Perplexity company search runs using the email domain
-5. Enrichment data (person summary, role, location, interests, LinkedIn, Twitter, company info) is stored as JSONB
-6. All Perplexity calls are tracked through PostHog `$ai_generation` events for Prompt Hub analysis
+5. A third Perplexity news search finds recent news about the identified person and company (past 12 months)
+6. Enrichment data (person summary, role, location, interests, LinkedIn, Twitter, company info, person news, company news) is stored as JSONB
+7. All Perplexity calls are tracked through PostHog `$ai_generation` events for Prompt Hub analysis
 
 ### API Endpoints
 - `POST /api/mobile/contacts` — Public mobile endpoint (optionalAuth). Body: `{ email, firstName?, lastName?, companyName?, companyUrl?, phone? }`. Returns contact with enrichment processing in background.
@@ -166,3 +168,4 @@ Located in `server/agent/` with clean separation of concerns:
 All prompts are externalized in `server/prompts/` for easy modification:
 - `contact-person-enrichment.txt` — Template variables: `{{EMAIL}}`, `{{EMAIL_LOCAL}}`, `{{EMAIL_DOMAIN}}`, `{{FIRST_NAME_LINE}}`, `{{LAST_NAME_LINE}}`, `{{COMPANY_NAME_LINE}}`, `{{COMPANY_URL_LINE}}`
 - `contact-company-enrichment.txt` — Template variables: `{{EMAIL_DOMAIN}}`, `{{COMPANY_NAME_LINE}}`, `{{COMPANY_URL_LINE}}`
+- `contact-news-enrichment.txt` — Template variables: `{{PERSON_CONTEXT}}`, `{{COMPANY_CONTEXT}}`

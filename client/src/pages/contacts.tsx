@@ -24,8 +24,17 @@ import {
   Clock,
   Linkedin,
   Twitter,
+  Newspaper,
 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
+
+interface NewsItem {
+  headline: string;
+  summary: string;
+  source?: string;
+  url?: string;
+  date?: string;
+}
 
 interface ContactEnrichmentData {
   personSummary?: string;
@@ -40,6 +49,9 @@ interface ContactEnrichmentData {
   companyLocation?: string;
   companyWebsite?: string;
   companyLinkedin?: string;
+  personNews?: NewsItem[];
+  companyNews?: NewsItem[];
+  newsCitations?: string[];
 }
 
 interface Contact {
@@ -88,6 +100,41 @@ function StatusBadge({ status }: { status: string }) {
   }
 }
 
+function NewsSection({ title, icon, news, contactId, type }: { title: string; icon: React.ReactNode; news: NewsItem[]; contactId: string; type: string }) {
+  if (!news || news.length === 0) return null;
+
+  return (
+    <div className="space-y-2">
+      <h5 className="text-sm font-semibold flex items-center gap-2">
+        {icon} {title}
+      </h5>
+      <div className="space-y-2">
+        {news.map((item, i) => (
+          <div key={i} className="bg-muted/50 rounded-lg p-3 space-y-1" data-testid={`card-news-${type}-${contactId}-${i}`}>
+            <div className="flex items-start justify-between gap-2">
+              <h6 className="text-sm font-medium leading-tight">{item.headline}</h6>
+              {item.date && (
+                <span className="text-xs text-muted-foreground whitespace-nowrap">{item.date}</span>
+              )}
+            </div>
+            <p className="text-xs text-muted-foreground leading-relaxed">{item.summary}</p>
+            <div className="flex items-center gap-2 text-xs">
+              {item.source && (
+                <span className="text-muted-foreground">{item.source}</span>
+              )}
+              {item.url && (
+                <a href={item.url} target="_blank" rel="noopener noreferrer" className="text-blue-500 hover:underline flex items-center gap-0.5">
+                  <ExternalLink className="h-2.5 w-2.5" /> Read more
+                </a>
+              )}
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function EnrichmentCard({ contact }: { contact: Contact }) {
   const data = contact.enrichmentData;
 
@@ -107,7 +154,7 @@ function EnrichmentCard({ contact }: { contact: Contact }) {
 
   return (
     <Card className="p-5 space-y-4" data-testid={`card-enrichment-${contact.id}`}>
-      <div className="space-y-3">
+      <div className="space-y-4">
         {(data.personSummary || data.personRole) && (
           <div className="space-y-2">
             <h4 className="text-sm font-semibold flex items-center gap-2">
@@ -153,7 +200,7 @@ function EnrichmentCard({ contact }: { contact: Contact }) {
         )}
 
         {data.companySummary && (
-          <div className="space-y-2 pt-2 border-t">
+          <div className="space-y-2 pt-3 border-t">
             <h4 className="text-sm font-semibold flex items-center gap-2">
               <Building2 className="h-4 w-4 text-primary" /> Company Profile
             </h4>
@@ -185,19 +232,45 @@ function EnrichmentCard({ contact }: { contact: Contact }) {
             </div>
           </div>
         )}
+
+        {((data.personNews && data.personNews.length > 0) || (data.companyNews && data.companyNews.length > 0)) && (
+          <div className="space-y-3 pt-3 border-t">
+            <h4 className="text-sm font-semibold flex items-center gap-2">
+              <Newspaper className="h-4 w-4 text-primary" /> Recent News
+            </h4>
+            <NewsSection
+              title="Person News"
+              icon={<User className="h-3.5 w-3.5 text-muted-foreground" />}
+              news={data.personNews || []}
+              contactId={contact.id}
+              type="person"
+            />
+            <NewsSection
+              title="Company News"
+              icon={<Building2 className="h-3.5 w-3.5 text-muted-foreground" />}
+              news={data.companyNews || []}
+              contactId={contact.id}
+              type="company"
+            />
+          </div>
+        )}
       </div>
 
       {contact.enrichmentCitations && contact.enrichmentCitations.length > 0 && (
-        <div className="pt-2 border-t space-y-1">
-          <h5 className="text-xs font-medium text-muted-foreground">Sources</h5>
+        <div className="pt-3 border-t space-y-1">
+          <h5 className="text-xs font-medium text-muted-foreground">Sources ({contact.enrichmentCitations.length})</h5>
           <div className="flex flex-wrap gap-1">
-            {contact.enrichmentCitations.map((url, i) => (
-              <a key={i} href={url} target="_blank" rel="noopener noreferrer"
-                className="text-xs text-blue-500 hover:underline flex items-center gap-0.5" data-testid={`link-citation-${contact.id}-${i}`}>
-                <ExternalLink className="h-2.5 w-2.5" />
-                {new URL(url).hostname.replace("www.", "")}
-              </a>
-            ))}
+            {contact.enrichmentCitations.map((url, i) => {
+              let hostname = url;
+              try { hostname = new URL(url).hostname.replace("www.", ""); } catch {}
+              return (
+                <a key={i} href={url} target="_blank" rel="noopener noreferrer"
+                  className="text-xs text-blue-500 hover:underline flex items-center gap-0.5" data-testid={`link-citation-${contact.id}-${i}`}>
+                  <ExternalLink className="h-2.5 w-2.5" />
+                  {hostname}
+                </a>
+              );
+            })}
           </div>
         </div>
       )}
@@ -269,7 +342,7 @@ export default function ContactsPage() {
           <UserPlus className="h-6 w-6" /> Add Contact
         </h1>
         <p className="text-muted-foreground mt-1">
-          Enter an email address to automatically research and enrich the contact's profile using AI.
+          Enter an email address to automatically research and enrich the contact's profile, company, and recent news using AI.
         </p>
       </div>
 

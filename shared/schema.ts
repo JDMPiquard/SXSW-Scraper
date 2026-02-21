@@ -209,6 +209,14 @@ export const insertSavedCompanySchema = createInsertSchema(savedCompanies).omit(
 export type InsertSavedCompany = z.infer<typeof insertSavedCompanySchema>;
 export type SavedCompany = typeof savedCompanies.$inferSelect;
 
+export interface NewsItem {
+  headline: string;
+  summary: string;
+  source?: string;
+  url?: string;
+  date?: string;
+}
+
 export interface ContactEnrichmentData {
   personSummary?: string;
   personRole?: string;
@@ -222,6 +230,9 @@ export interface ContactEnrichmentData {
   companyLocation?: string;
   companyWebsite?: string;
   companyLinkedin?: string;
+  personNews?: NewsItem[];
+  companyNews?: NewsItem[];
+  newsCitations?: string[];
 }
 
 export const contacts = pgTable("contacts", {
