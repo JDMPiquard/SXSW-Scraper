@@ -6,6 +6,7 @@
 
 ## Table of Contents
 
+0. [Quick Start](#0-quick-start)
 1. [AI Search Endpoint](#1-ai-search-endpoint)
 2. [General Search (find anything)](#2-general-search)
 3. [Day-by-Day Search (browse a specific day)](#3-day-by-day-search)
@@ -13,9 +14,71 @@
 5. [Using Filters](#5-using-filters)
 6. [Available Filters Endpoint](#6-available-filters-endpoint)
 7. [Supporting Endpoints](#7-supporting-endpoints)
-8. [Response Types](#8-response-types)
-9. [Error Handling](#9-error-handling)
-10. [Recipes & Common Patterns](#10-recipes--common-patterns)
+8. [Speaker Details](#8-speaker-details)
+9. [Company Details](#9-company-details)
+10. [Response Types](#10-response-types)
+11. [Error Handling](#11-error-handling)
+12. [Recipes & Common Patterns](#12-recipes--common-patterns)
+
+---
+
+## 0. Quick Start
+
+Get up and running with the AI search in under a minute. The default backend is **Qdrant**, which provides semantic vector search with full server-side filtering.
+
+### Step 1: Run a simple search
+
+```bash
+curl -X POST https://sxsw.replit.app/api/mobile/ai-search \
+  -H "Content-Type: application/json" \
+  -d '{
+    "query": "AI startups",
+    "maxResults": 5
+  }'
+```
+
+### Step 2: Add filters to narrow results
+
+Filters let you restrict results by track, event type, date, venue, speaker, company, and more. Multiple values within a filter use OR logic; multiple filter keys use AND logic.
+
+```bash
+curl -X POST https://sxsw.replit.app/api/mobile/ai-search \
+  -H "Content-Type: application/json" \
+  -d '{
+    "query": "AI startups",
+    "maxResults": 10,
+    "filters": {
+      "tracks": ["Tech & AI", "Startups"],
+      "event_type": ["Panel", "Workshop"]
+    }
+  }'
+```
+
+This returns events that match the meaning of "AI startups" **and** belong to the "Tech & AI" or "Startups" tracks **and** are a "Panel" or "Workshop".
+
+### Step 3: View speaker details
+
+Pick a speaker name from the search results and fetch their full profile, including bio, location, LinkedIn, and all their events:
+
+```bash
+curl "https://sxsw.replit.app/api/mobile/presenters/Jane%20Smith"
+```
+
+### Step 4: View company details
+
+Fetch a company's full profile, including all their speakers (with enrichment) and events:
+
+```bash
+curl "https://sxsw.replit.app/api/mobile/companies/HealthTech%20Inc"
+```
+
+### Step 5: Discover available filter values
+
+Not sure what tracks or event types exist? Call the filters endpoint:
+
+```bash
+curl "https://sxsw.replit.app/api/mobile/ai-search/filters"
+```
 
 ---
 
@@ -467,17 +530,21 @@ GET /api/mobile/presenters
 curl "https://sxsw.replit.app/api/mobile/presenters?search=smith&limit=10"
 ```
 
-### Get Single Presenter
+### List Companies
 
 ```
-GET /api/mobile/presenters/:name
+GET /api/mobile/companies
 ```
 
-Returns the presenter's info, their events, and AI enrichment data.
+| Query Param | Type | Description |
+|-------------|------|-------------|
+| `search` | string | Search by company name |
+| `page` | number | Page number |
+| `limit` | number | Results per page |
 
 **Example:**
 ```bash
-curl "https://sxsw.replit.app/api/mobile/presenters/Jane%20Smith"
+curl "https://sxsw.replit.app/api/mobile/companies?search=google&limit=10"
 ```
 
 ### List Filter Options
@@ -530,7 +597,195 @@ curl -X POST https://sxsw.replit.app/api/mobile/llm \
 
 ---
 
-## 8. Response Types
+## 8. Speaker Details
+
+Get a speaker's full profile including their bio, location, LinkedIn, key interests, all their events, and their company information.
+
+```
+GET /api/mobile/presenters/:name
+```
+
+The `:name` parameter is the speaker's full name (URL-encoded).
+
+**Example:**
+```bash
+curl "https://sxsw.replit.app/api/mobile/presenters/Jane%20Smith"
+```
+
+**Response:**
+```json
+{
+  "speaker": {
+    "name": "Jane Smith",
+    "title": "Chief Medical Officer",
+    "company": "HealthTech Inc",
+    "imageUrl": "https://...",
+    "speakerType": "Speaker",
+    "entityId": "speaker-uuid"
+  },
+  "events": [
+    {
+      "id": "uuid",
+      "eventId": "PP1150001",
+      "title": "AI-Powered Diagnostics: The Future of Healthcare",
+      "description": "Exploring how machine learning is transforming...",
+      "date": "Mar 14, 2026",
+      "startTime": "2:00 PM",
+      "endTime": "3:00 PM",
+      "venue": "Room 301",
+      "venueBuilding": "Austin Convention Center",
+      "eventType": "Panel",
+      "tracks": ["Health", "Tech & AI"],
+      "speakers": [ ... ],
+      "source": "SXSW"
+    }
+  ],
+  "enrichment": {
+    "summary": "Dr. Jane Smith is a pioneer in AI-driven diagnostics...",
+    "personLocation": "San Francisco, CA",
+    "keyInterests": "AI diagnostics, precision medicine, health equity",
+    "linkedinUrl": "https://linkedin.com/in/janesmith",
+    "citations": ["https://..."],
+    "companySummary": "HealthTech Inc is a leading health technology company...",
+    "companyLocation": "San Francisco, CA",
+    "companyWebsite": "https://healthtech.example.com"
+  },
+  "personEnrichment": {
+    "summary": "Dr. Jane Smith is a pioneer in AI-driven diagnostics...",
+    "personLocation": "San Francisco, CA",
+    "keyInterests": "AI diagnostics, precision medicine, health equity",
+    "linkedinUrl": "https://linkedin.com/in/janesmith",
+    "citations": ["https://..."]
+  },
+  "companyEnrichment": {
+    "companySummary": "HealthTech Inc is a leading health technology company...",
+    "companyLocation": "San Francisco, CA",
+    "companyWebsite": "https://healthtech.example.com"
+  }
+}
+```
+
+**Response Fields:**
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `speaker` | object | Speaker's basic info (name, title, company, image, type) |
+| `events` | array | All events this speaker is participating in (fully enriched) |
+| `enrichment` | object or null | Raw enrichment record (combined person + company data) |
+| `personEnrichment` | object or null | AI-generated person bio, location, interests, LinkedIn |
+| `companyEnrichment` | object or null | AI-generated company summary, location, website |
+
+Returns **404** if the speaker is not found.
+
+---
+
+## 9. Company Details
+
+Get a company's full profile including all their speakers (each with person enrichment), all their events, and the company's enrichment data.
+
+```
+GET /api/mobile/companies/:name
+```
+
+The `:name` parameter is the company name (URL-encoded).
+
+**Example:**
+```bash
+curl "https://sxsw.replit.app/api/mobile/companies/HealthTech%20Inc"
+```
+
+**Response:**
+```json
+{
+  "company": "HealthTech Inc",
+  "speakers": [
+    {
+      "name": "Jane Smith",
+      "title": "Chief Medical Officer",
+      "company": "HealthTech Inc",
+      "imageUrl": "https://...",
+      "enrichment": {
+        "summary": "Dr. Jane Smith is a pioneer in...",
+        "personLocation": "San Francisco, CA",
+        "keyInterests": "AI diagnostics, precision medicine",
+        "linkedinUrl": "https://linkedin.com/in/janesmith",
+        "citations": ["https://..."],
+        "companySummary": "HealthTech Inc is...",
+        "companyLocation": "San Francisco, CA",
+        "companyWebsite": "https://healthtech.example.com"
+      },
+      "personEnrichment": {
+        "summary": "Dr. Jane Smith is a pioneer in...",
+        "personLocation": "San Francisco, CA",
+        "keyInterests": "AI diagnostics, precision medicine",
+        "linkedinUrl": "https://linkedin.com/in/janesmith",
+        "citations": ["https://..."]
+      }
+    },
+    {
+      "name": "John Doe",
+      "title": "VP of Engineering",
+      "company": "HealthTech Inc",
+      "imageUrl": "https://...",
+      "enrichment": null,
+      "personEnrichment": null
+    }
+  ],
+  "events": [
+    {
+      "id": "uuid",
+      "eventId": "PP1150001",
+      "title": "AI-Powered Diagnostics: The Future of Healthcare",
+      "date": "Mar 14, 2026",
+      "startTime": "2:00 PM",
+      "endTime": "3:00 PM",
+      "venue": "Room 301",
+      "venueBuilding": "Austin Convention Center",
+      "eventType": "Panel",
+      "tracks": ["Health", "Tech & AI"],
+      "speakers": [ ... ],
+      "source": "SXSW"
+    }
+  ],
+  "enrichment": {
+    "companySummary": "HealthTech Inc is a leading health technology company...",
+    "companyLocation": "San Francisco, CA",
+    "companyWebsite": "https://healthtech.example.com"
+  },
+  "companyEnrichment": {
+    "companySummary": "HealthTech Inc is a leading health technology company...",
+    "companyLocation": "San Francisco, CA",
+    "companyWebsite": "https://healthtech.example.com"
+  }
+}
+```
+
+**Response Fields:**
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `company` | string | The company name |
+| `speakers` | array | All speakers from this company, each with their own `enrichment` and `personEnrichment` |
+| `events` | array | All events associated with this company (fully enriched) |
+| `enrichment` | object or null | Raw company enrichment record |
+| `companyEnrichment` | object or null | AI-generated company summary, location, website |
+
+Each speaker in the `speakers` array includes:
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `name` | string | Speaker's full name |
+| `title` | string | Speaker's job title |
+| `company` | string | Company name |
+| `imageUrl` | string | Speaker's profile image URL |
+| `enrichment` | object or null | Full enrichment record for this speaker |
+| `personEnrichment` | object or null | AI-generated person bio, location, interests, LinkedIn |
+
+Returns **404** if no speakers or events are found for the company.
+
+---
+
+## 10. Response Types
 
 The AI search endpoint can return three types of results:
 
@@ -610,7 +865,7 @@ The AI search endpoint can return three types of results:
 
 ---
 
-## 9. Error Handling
+## 11. Error Handling
 
 All endpoints return errors in a consistent format:
 
@@ -629,7 +884,7 @@ All endpoints return errors in a consistent format:
 
 ---
 
-## 10. Recipes & Common Patterns
+## 12. Recipes & Common Patterns
 
 ### Recipe: "What's happening today?"
 
