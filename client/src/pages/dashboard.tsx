@@ -646,6 +646,7 @@ export default function Dashboard() {
       errors: number;
       total: number;
       status: "running" | "completed" | "cancelled" | "idle";
+      phase: "idle" | "events" | "people" | "companies" | "completed";
     };
   }>({
     queryKey: ["/api/qdrant/progress"],
@@ -1058,11 +1059,11 @@ export default function Dashboard() {
               <div className="flex items-center gap-2">
                 <Loader2 className="w-4 h-4 animate-spin text-primary" />
                 <span className="text-sm font-medium">
-                  Syncing to Qdrant — Vectorizing events
+                  Syncing to Qdrant — Vectorizing {qdrantProgress.progress.phase === "people" ? "people" : qdrantProgress.progress.phase === "companies" ? "companies" : "events"}
                 </span>
               </div>
               <span className="text-sm text-muted-foreground tabular-nums">
-                {qdrantProgress.progress.uploaded} / {qdrantProgress.progress.total} events
+                {qdrantProgress.progress.uploaded} / {qdrantProgress.progress.total} {qdrantProgress.progress.phase === "people" ? "people" : qdrantProgress.progress.phase === "companies" ? "companies" : "events"}
                 {qdrantProgress.progress.errors > 0 && ` (${qdrantProgress.progress.errors} errors)`}
               </span>
             </div>
@@ -1104,7 +1105,7 @@ export default function Dashboard() {
                 )}
                 {isQdrantSyncing && (
                   <p className="text-xs text-muted-foreground mt-0.5">
-                    Syncing: {qdrantProgress?.progress.uploaded || 0}/{qdrantProgress?.progress.total || 0}
+                    Syncing {qdrantProgress?.progress.phase === "people" ? "people" : qdrantProgress?.progress.phase === "companies" ? "companies" : "events"}: {qdrantProgress?.progress.uploaded || 0}/{qdrantProgress?.progress.total || 0}
                     {qdrantProgress?.progress.errors ? ` (${qdrantProgress.progress.errors} errors)` : ""}
                   </p>
                 )}

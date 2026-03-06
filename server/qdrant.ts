@@ -593,8 +593,9 @@ let qdrantSyncProgress: {
   errors: number;
   total: number;
   status: "running" | "completed" | "cancelled" | "idle" | "error";
+  phase: "idle" | "events" | "people" | "companies" | "completed";
   errorMessage?: string;
-} = { uploaded: 0, errors: 0, total: 0, status: "idle" };
+} = { uploaded: 0, errors: 0, total: 0, status: "idle", phase: "idle" };
 
 export function isQdrantSyncRunning(): boolean {
   return qdrantSyncRunning;
@@ -625,14 +626,14 @@ async function uploadAllEventsInternal(forceAll: boolean = false): Promise<{
     ? await storage.getAllEvents()
     : await storage.getQdrantUnuploadedEvents();
   const total = events.length;
-  qdrantSyncProgress = { uploaded: 0, errors: 0, total, status: "running" };
+  qdrantSyncProgress = { uploaded: 0, errors: 0, total, status: "running", phase: "events" };
 
   log(`Starting Qdrant ${forceAll ? "FULL resync" : "incremental sync"} for ${total} events...`, "qdrant");
 
   for (let i = 0; i < events.length; i += BATCH_SIZE) {
     if (qdrantSyncCancelled) {
       log(`Qdrant sync cancelled after ${uploaded} uploads.`, "qdrant");
-      qdrantSyncProgress = { uploaded, errors, total, status: "cancelled" };
+      qdrantSyncProgress = { uploaded, errors, total, status: "cancelled", phase: "events" };
       return { uploaded, errors, total };
     }
 
@@ -697,11 +698,11 @@ async function uploadAllEventsInternal(forceAll: boolean = false): Promise<{
       }
     }
 
-    qdrantSyncProgress = { uploaded, errors, total, status: "running" };
+    qdrantSyncProgress = { uploaded, errors, total, status: "running", phase: "events" };
     log(`Uploaded ${uploaded}/${total} events to Qdrant`, "qdrant");
   }
 
-  qdrantSyncProgress = { uploaded, errors, total, status: "completed" };
+  qdrantSyncProgress = { uploaded, errors, total, status: "completed", phase: "events" };
   log(`Event upload complete. ${uploaded} uploaded, ${errors} errors.`, "qdrant");
   return { uploaded, errors, total };
 }
@@ -717,7 +718,7 @@ export async function uploadAllEventsToQdrant(forceAll: boolean = false): Promis
 
   qdrantSyncRunning = true;
   qdrantSyncCancelled = false;
-  qdrantSyncProgress = { uploaded: 0, errors: 0, total: 0, status: "running" };
+  qdrantSyncProgress = { uploaded: 0, errors: 0, total: 0, status: "running", phase: "events" };
 
   try {
     qdrantClient = null;
@@ -725,7 +726,7 @@ export async function uploadAllEventsToQdrant(forceAll: boolean = false): Promis
     return await uploadAllEventsInternal(forceAll);
   } catch (err: any) {
     log(`Qdrant sync failed: ${err.message}`, "qdrant");
-    qdrantSyncProgress = { uploaded: 0, errors: 0, total: 0, status: "error", errorMessage: err.message };
+    qdrantSyncProgress = { uploaded: 0, errors: 0, total: 0, status: "error", phase: "events", errorMessage: err.message };
     throw err;
   } finally {
     qdrantSyncRunning = false;
@@ -1070,7 +1071,7 @@ export async function uploadAllPeopleToQdrant(): Promise<{
       }
     }
 
-    qdrantSyncProgress = { uploaded, errors, total, status: "running" };
+    qdrantSyncProgress = { uploaded, errors, total, status: "running", phase: "people" };
     log(`Uploaded ${uploaded}/${total} people to Qdrant`, "qdrant");
   }
 
@@ -1140,7 +1141,7 @@ export async function uploadAllCompaniesToQdrant(): Promise<{
       }
     }
 
-    qdrantSyncProgress = { uploaded, errors, total, status: "running" };
+    qdrantSyncProgress = { uploaded, errors, total, status: "running", phase: "companies" };
     log(`Uploaded ${uploaded}/${total} companies to Qdrant`, "qdrant");
   }
 
@@ -1174,7 +1175,7 @@ export async function uploadAllEntitiesToQdrant(forceAll: boolean = false): Prom
 
   qdrantSyncRunning = true;
   qdrantSyncCancelled = false;
-  qdrantSyncProgress = { uploaded: 0, errors: 0, total: 0, status: "running" };
+  qdrantSyncProgress = { uploaded: 0, errors: 0, total: 0, status: "running", phase: "events" };
 
   try {
     qdrantClient = null;
@@ -1186,7 +1187,7 @@ export async function uploadAllEntitiesToQdrant(forceAll: boolean = false): Prom
     const baseErrors = eventsResult.errors;
     const baseTotal = eventsResult.total;
 
-    qdrantSyncProgress = { uploaded: baseUploaded, errors: baseErrors, total: baseTotal, status: "running" };
+    qdrantSyncProgress = { uploaded: baseUploaded, errors: baseErrors, total: baseTotal, status: "running", phase: "people" };
 
     const peopleResult = await uploadAllPeopleToQdrant();
     qdrantSyncProgress = {
@@ -1194,6 +1195,7 @@ export async function uploadAllEntitiesToQdrant(forceAll: boolean = false): Prom
       errors: baseErrors + peopleResult.errors,
       total: baseTotal + peopleResult.total,
       status: "running",
+      phase: "companies",
     };
 
     const companiesResult = await uploadAllCompaniesToQdrant();
@@ -1202,7 +1204,7 @@ export async function uploadAllEntitiesToQdrant(forceAll: boolean = false): Prom
     const totalErrors = baseErrors + peopleResult.errors + companiesResult.errors;
     const totalAll = baseTotal + peopleResult.total + companiesResult.total;
 
-    qdrantSyncProgress = { uploaded: totalUploaded, errors: totalErrors, total: totalAll, status: "completed" };
+    qdrantSyncProgress = { uploaded: totalUploaded, errors: totalErrors, total: totalAll, status: "completed", phase: "completed" };
 
     lastQdrantSyncResult = {
       uploaded: totalUploaded,
