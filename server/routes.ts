@@ -174,6 +174,18 @@ export async function registerRoutes(
           job.completedAt = new Date();
         }
       }
+      if (job && (job.status === "running" || job.status === "running_unofficial") && !job.completedAt) {
+        const scrapingActive = await isScrapingActive();
+        const unofficialActive = await isUnofficialScrapingActive();
+        if (!scrapingActive && !unofficialActive) {
+          await storage.updateScrapeJob(job.id, {
+            status: "completed",
+            completedAt: new Date(),
+          });
+          job.status = "completed";
+          job.completedAt = new Date();
+        }
+      }
       res.json(job);
     } catch (err: any) {
       res.status(500).json({ message: err.message });
