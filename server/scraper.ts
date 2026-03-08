@@ -329,11 +329,25 @@ function apiResponseToEvent(
 }
 
 let activeScrapeJobId: string | null = null;
+let cancelScrapingRequested = false;
 
 export async function isScrapingActive(): Promise<boolean> {
   if (!activeScrapeJobId) return false;
   const job = await storage.getLatestScrapeJob();
   return job?.status === "running" || job?.status === "scraping_details";
+}
+
+export async function cancelScraping(): Promise<boolean> {
+  if (!activeScrapeJobId) return false;
+  cancelScrapingRequested = true;
+  log("Cancellation requested for official scraping job.", "scraper");
+  const jobId = activeScrapeJobId;
+  await storage.updateScrapeJob(jobId, {
+    status: "completed",
+    completedAt: new Date(),
+  });
+  activeScrapeJobId = null;
+  return true;
 }
 
 export async function startScraping(sourceOnly?: "SXSW" | "EDU"): Promise<string> {
@@ -351,6 +365,7 @@ export async function startScraping(sourceOnly?: "SXSW" | "EDU"): Promise<string
   });
 
   activeScrapeJobId = job.id;
+  cancelScrapingRequested = false;
 
   scrapeAllSources(job.id, sourceOnly).catch((err) => {
     log(`Scraping failed: ${err.message}`, "scraper");
@@ -406,6 +421,10 @@ async function scrapeSource(
   });
 
   for (let i = 0; i < newEventIds.length; i += BATCH_SIZE) {
+    if (cancelScrapingRequested) {
+      log(`[${src.label}] Scraping cancelled by user.`, "scraper");
+      return;
+    }
     const batch = newEventIds.slice(i, i + BATCH_SIZE);
     const promises = batch.map(async (eventId) => {
       try {
@@ -507,6 +526,10 @@ async function scrapeAllSources(jobId: string, sourceOnly?: "SXSW" | "EDU") {
     : SCRAPE_SOURCES;
 
   for (const src of sources) {
+    if (cancelScrapingRequested) {
+      log("Scraping cancelled by user before starting next source.", "scraper");
+      break;
+    }
     try {
       await scrapeSource(src, jobId, existingEventIds, runningTotals);
     } catch (err: any) {

@@ -5,7 +5,7 @@ import { storage } from "./storage";
 import type { SxswEvent, SpeakerInfo } from "@shared/schema";
 import { insertUserProfileSchema } from "@shared/schema";
 import { requireAuth, optionalAuth, isStytchConfigured, getStytchClient } from "./stytch";
-import { startScraping, isScrapingActive } from "./scraper";
+import { startScraping, isScrapingActive, cancelScraping } from "./scraper";
 import { startUnofficialScraping, isUnofficialScrapingActive, cancelUnofficialScraping } from "./unofficial-scraper";
 import { uploadAllToR2, uploadAllToR2Background, uploadAllEventsToR2, uploadAllPeopleToR2, uploadAllCompaniesToR2, isR2Configured, getLastSyncResult, isR2SyncRunning, getR2SyncProgress, cancelR2Sync } from "./r2";
 import { isQdrantConfigured, isQdrantUrlConfigured, hasQdrantApiKey, ensureCollection, getCollectionInfo, getQdrantDocTypeCounts, uploadAllToQdrant, searchQdrant, rerankWithCloudflare, isRerankConfigured, getLastQdrantSyncResult, isQdrantSyncRunning, getQdrantSyncProgress, cancelQdrantSync, uploadAllPeopleToQdrant, uploadAllCompaniesToQdrant, uploadAllEntitiesToQdrant } from "./qdrant";
@@ -225,6 +225,19 @@ export async function registerRoutes(
       }
       const jobId = await startScraping(sourceOnly);
       res.json({ jobId, message: `Scraping started${sourceOnly ? ` (${sourceOnly} only)` : ""}` });
+    } catch (err: any) {
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  app.post("/api/scrape/cancel", async (req, res) => {
+    try {
+      const cancelled = await cancelScraping();
+      if (cancelled) {
+        res.json({ message: "Scraping cancelled" });
+      } else {
+        res.status(404).json({ message: "No official scraping job is currently running" });
+      }
     } catch (err: any) {
       res.status(500).json({ message: err.message });
     }

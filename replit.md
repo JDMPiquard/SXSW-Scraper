@@ -28,7 +28,7 @@ The frontend, built with React, Vite, and TanStack Query, provides an interactiv
 - **API**: An Express.js backend serves various endpoints for events, scraping, R2, Qdrant, speaker/company enrichment, and a dedicated `/api/mobile/` suite for external mobile app consumption, including AI-powered search.
 
 ### Feature Specifications
-- **Event Scraping**: Comprehensive scraping of official and unofficial SXSW events, including deduplication and initial data parsing.
+- **Event Scraping**: Comprehensive scraping of official and unofficial SXSW events, including deduplication and initial data parsing. Both official and unofficial scrapers support cancellation via stop buttons on the dashboard. Stale scrape jobs (left in "running" state after a server restart) are automatically cleaned up when the status endpoint is polled.
 - **AI-powered Enrichment**: Automatic and on-demand enrichment of speaker and company profiles using Perplexity AI.
 - **Semantic Search**: Qdrant integration for natural language queries, hybrid filtering, and optional result reranking.
 - **User Profiles & Saved Items**: API endpoints to manage user profiles and allow users to save events, speakers, and companies. Profile quiz for personalization preferences.

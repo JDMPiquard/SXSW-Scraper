@@ -31,6 +31,7 @@ import {
   Zap,
   FileUp,
   RefreshCw,
+  Square,
 } from "lucide-react";
 import type { SxswEvent, ScrapeJob } from "@shared/schema";
 import { useState, useEffect, useRef } from "react";
@@ -464,6 +465,34 @@ export default function Dashboard() {
     },
   });
 
+  const cancelScrapeMutation = useMutation({
+    mutationFn: async () => {
+      const res = await apiRequest("POST", "/api/scrape/cancel");
+      return (await res.json()) as { message: string };
+    },
+    onSuccess: (data) => {
+      toast({ title: "Scraping stopped", description: data.message });
+      queryClient.invalidateQueries({ queryKey: ["/api/scrape/status"] });
+    },
+    onError: (err: Error) => {
+      toast({ title: "Error", description: err.message, variant: "destructive" });
+    },
+  });
+
+  const cancelUnofficialScrapeMutation = useMutation({
+    mutationFn: async () => {
+      const res = await apiRequest("POST", "/api/scrape/cancel-unofficial");
+      return (await res.json()) as { message: string };
+    },
+    onSuccess: (data) => {
+      toast({ title: "Unofficial scraping stopped", description: data.message });
+      queryClient.invalidateQueries({ queryKey: ["/api/scrape/status"] });
+    },
+    onError: (err: Error) => {
+      toast({ title: "Error", description: err.message, variant: "destructive" });
+    },
+  });
+
   const [enrichModalOpen, setEnrichModalOpen] = useState(false);
   const [enrichTypes, setEnrichTypes] = useState<Set<string>>(new Set(["speakers", "companies"]));
 
@@ -765,31 +794,47 @@ export default function Dashboard() {
                   AI Search
                 </Button>
               </Link>
-              <Button
-                onClick={() => scrapeMutation.mutate()}
-                disabled={isRunning || scrapeMutation.isPending}
-                data-testid="button-start-scrape"
-              >
-                {isRunning && job?.status !== "running_unofficial" ? (
-                  <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                ) : (
+              {(job?.status === "running" || job?.status === "scraping_details") ? (
+                <Button
+                  variant="destructive"
+                  onClick={() => cancelScrapeMutation.mutate()}
+                  disabled={cancelScrapeMutation.isPending}
+                  data-testid="button-stop-scrape"
+                >
+                  <Square className="w-4 h-4 mr-2" />
+                  Stop Official Scrape
+                </Button>
+              ) : (
+                <Button
+                  onClick={() => scrapeMutation.mutate()}
+                  disabled={isRunning || scrapeMutation.isPending}
+                  data-testid="button-start-scrape"
+                >
                   <Play className="w-4 h-4 mr-2" />
-                )}
-                Official Scrape
-              </Button>
-              <Button
-                variant="outline"
-                onClick={() => unofficialScrapeMutation.mutate()}
-                disabled={isRunning || unofficialScrapeMutation.isPending}
-                data-testid="button-start-unofficial-scrape"
-              >
-                {job?.status === "running_unofficial" ? (
-                  <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                ) : (
+                  Official Scrape
+                </Button>
+              )}
+              {job?.status === "running_unofficial" ? (
+                <Button
+                  variant="destructive"
+                  onClick={() => cancelUnofficialScrapeMutation.mutate()}
+                  disabled={cancelUnofficialScrapeMutation.isPending}
+                  data-testid="button-stop-unofficial-scrape"
+                >
+                  <Square className="w-4 h-4 mr-2" />
+                  Stop Unofficial Scrape
+                </Button>
+              ) : (
+                <Button
+                  variant="outline"
+                  onClick={() => unofficialScrapeMutation.mutate()}
+                  disabled={isRunning || unofficialScrapeMutation.isPending}
+                  data-testid="button-start-unofficial-scrape"
+                >
                   <Globe className="w-4 h-4 mr-2" />
-                )}
-                Unofficial Scrape
-              </Button>
+                  Unofficial Scrape
+                </Button>
+              )}
               <Button
                 variant="outline"
                 onClick={() => setEnrichModalOpen(true)}
