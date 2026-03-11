@@ -137,12 +137,15 @@ export interface UserPreferences {
 
 export const userProfiles = pgTable("user_profiles", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  deviceId: text("device_id").unique(),
   email: text("email").notNull().unique(),
   name: text("name"),
   phone: text("phone"),
   role: text("role"),
   company: text("company"),
   bio: text("bio"),
+  badgeType: text("badge_type"),
+  quizCompleted: boolean("quiz_completed").default(false),
   preferences: jsonb("preferences").$type<UserPreferences>().default({}),
   createdAt: timestamp("created_at").defaultNow(),
   updatedAt: timestamp("updated_at").defaultNow(),

@@ -137,6 +137,8 @@ export interface IStorage {
   createUserProfile(profile: InsertUserProfile): Promise<UserProfile>;
   getUserProfileByEmail(email: string): Promise<UserProfile | undefined>;
   getUserProfileById(id: string): Promise<UserProfile | undefined>;
+  getUserProfileByDeviceId(deviceId: string): Promise<UserProfile | undefined>;
+  upsertUserProfileByDeviceId(deviceId: string, data: Partial<InsertUserProfile>): Promise<UserProfile>;
   updateUserProfile(id: string, updates: Partial<InsertUserProfile>): Promise<UserProfile | undefined>;
   deleteUserProfile(id: string): Promise<boolean>;
 
@@ -883,6 +885,50 @@ export class DatabaseStorage implements IStorage {
       .select()
       .from(userProfiles)
       .where(eq(userProfiles.id, id));
+    return result;
+  }
+
+  async getUserProfileByDeviceId(deviceId: string): Promise<UserProfile | undefined> {
+    const [result] = await db
+      .select()
+      .from(userProfiles)
+      .where(eq(userProfiles.deviceId, deviceId));
+    return result;
+  }
+
+  async upsertUserProfileByDeviceId(deviceId: string, data: Partial<InsertUserProfile>): Promise<UserProfile> {
+    const existing = await this.getUserProfileByDeviceId(deviceId);
+    if (existing) {
+      const updates: any = { ...data, updatedAt: new Date() };
+      delete updates.id;
+      delete updates.createdAt;
+      if (updates.preferences && existing.preferences) {
+        const existingPrefs = existing.preferences as any;
+        const newPrefs = updates.preferences as any;
+        const mergedQuizResponses = newPrefs.quizResponses
+          ? { ...(existingPrefs.quizResponses || {}), ...newPrefs.quizResponses }
+          : existingPrefs.quizResponses;
+        updates.preferences = { ...existingPrefs, ...newPrefs };
+        if (mergedQuizResponses) {
+          updates.preferences.quizResponses = mergedQuizResponses;
+        }
+      }
+      const [result] = await db
+        .update(userProfiles)
+        .set(updates)
+        .where(eq(userProfiles.deviceId, deviceId))
+        .returning();
+      return result;
+    }
+    const email = (data.email || `${deviceId}@device.local`).toLowerCase();
+    const [result] = await db
+      .insert(userProfiles)
+      .values({
+        ...data,
+        deviceId,
+        email,
+      })
+      .returning();
     return result;
   }
 

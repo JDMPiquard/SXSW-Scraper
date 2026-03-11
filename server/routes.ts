@@ -1,6 +1,7 @@
 import express from "express";
 import type { Express } from "express";
 import { createServer, type Server } from "http";
+import { z } from "zod";
 import { storage } from "./storage";
 import type { SxswEvent, SpeakerInfo } from "@shared/schema";
 import { insertUserProfileSchema } from "@shared/schema";
@@ -1095,6 +1096,112 @@ export async function registerRoutes(
       });
     } catch (err: any) {
       console.error("Qdrant search error:", err);
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  const deviceProfileSchema = z.object({
+    name: z.string().max(200).optional(),
+    email: z.string().email().max(320).optional(),
+    company: z.string().max(500).optional(),
+    phone: z.string().max(50).optional(),
+    role: z.string().max(200).optional(),
+    bio: z.string().max(2000).optional(),
+    badgeType: z.string().max(100).optional(),
+    quizCompleted: z.boolean().optional(),
+    goals: z.array(z.string().max(200)).max(20).optional(),
+    interests: z.array(z.string().max(200)).max(50).optional(),
+    topics: z.array(z.string().max(200)).max(50).optional(),
+    eventTypes: z.array(z.string().max(200)).max(20).optional(),
+    scheduleStyle: z.string().max(100).optional(),
+    attendeeType: z.string().max(100).optional(),
+    experienceLevel: z.string().max(100).optional(),
+    networkingPreference: z.string().max(100).optional(),
+    preferredTracks: z.array(z.string().max(200)).max(50).optional(),
+    preferredTags: z.array(z.string().max(200)).max(50).optional(),
+    dietaryRestrictions: z.array(z.string().max(200)).max(20).optional(),
+    accessibilityNeeds: z.array(z.string().max(200)).max(20).optional(),
+  });
+
+  app.put("/api/user/profile/:deviceId", async (req, res) => {
+    try {
+      const { deviceId } = req.params;
+      if (!deviceId || deviceId.length < 1 || deviceId.length > 500) {
+        return res.status(400).json({ message: "Valid deviceId is required" });
+      }
+
+      const parsed = deviceProfileSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ message: "Invalid input", errors: parsed.error.errors });
+      }
+
+      const {
+        name, email, company, phone, role, bio, badgeType, quizCompleted,
+        goals, interests, topics, eventTypes, scheduleStyle,
+        attendeeType, experienceLevel, networkingPreference,
+        preferredTracks, preferredTags,
+        dietaryRestrictions, accessibilityNeeds,
+      } = parsed.data;
+
+      const preferences: any = {};
+      if (interests) preferences.interests = interests;
+      if (preferredTracks || topics) preferences.preferredTracks = preferredTracks || topics;
+      if (eventTypes) preferences.preferredEventTypes = eventTypes;
+      if (preferredTags) preferences.preferredTags = preferredTags;
+
+      const hasQuizFields = attendeeType || experienceLevel || goals || interests ||
+        preferredTracks || topics || eventTypes || preferredTags ||
+        networkingPreference || scheduleStyle || dietaryRestrictions || accessibilityNeeds;
+
+      if (hasQuizFields || quizCompleted) {
+        const quizResponses: any = {};
+        if (attendeeType) quizResponses.attendeeType = attendeeType;
+        if (experienceLevel) quizResponses.experienceLevel = experienceLevel;
+        if (goals) quizResponses.primaryGoals = goals;
+        if (interests) quizResponses.interests = interests;
+        if (preferredTracks || topics) quizResponses.preferredTracks = preferredTracks || topics;
+        if (eventTypes) quizResponses.preferredEventTypes = eventTypes;
+        if (preferredTags) quizResponses.preferredTags = preferredTags;
+        if (networkingPreference) quizResponses.networkingPreference = networkingPreference;
+        if (scheduleStyle) quizResponses.scheduleStyle = scheduleStyle;
+        if (dietaryRestrictions) quizResponses.dietaryRestrictions = dietaryRestrictions;
+        if (accessibilityNeeds) quizResponses.accessibilityNeeds = accessibilityNeeds;
+        if (quizCompleted) quizResponses.completedAt = new Date().toISOString();
+        quizResponses.lastUpdatedAt = new Date().toISOString();
+        preferences.quizResponses = quizResponses;
+      }
+
+      const profileData: any = {};
+      if (name) profileData.name = name;
+      if (email) profileData.email = email.toLowerCase();
+      if (company) profileData.company = company;
+      if (phone) profileData.phone = phone;
+      if (role) profileData.role = role;
+      if (bio) profileData.bio = bio;
+      if (badgeType) profileData.badgeType = badgeType;
+      if (quizCompleted !== undefined) profileData.quizCompleted = quizCompleted;
+      if (Object.keys(preferences).length > 0) profileData.preferences = preferences;
+
+      const profile = await storage.upsertUserProfileByDeviceId(deviceId, profileData);
+      res.json(profile);
+    } catch (err: any) {
+      console.error("Device profile upsert error:", err.message);
+      if (err.message?.includes("unique") || err.message?.includes("duplicate")) {
+        return res.status(409).json({ message: "A profile with this email already exists" });
+      }
+      res.status(500).json({ message: err.message });
+    }
+  });
+
+  app.get("/api/user/profile/:deviceId", async (req, res) => {
+    try {
+      const { deviceId } = req.params;
+      const profile = await storage.getUserProfileByDeviceId(deviceId);
+      if (!profile) {
+        return res.status(404).json({ message: "Profile not found" });
+      }
+      res.json(profile);
+    } catch (err: any) {
       res.status(500).json({ message: err.message });
     }
   });
